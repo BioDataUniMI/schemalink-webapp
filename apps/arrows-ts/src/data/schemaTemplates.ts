@@ -3177,4 +3177,335 @@ classes:
       prompt.examples: DNA binding, deacetylase activity
 `,
   },
+  {
+    name: 'SustainGraph',
+    description: 'Indicator · Goal · Target · NDC · CSR · Area — matches the Bio-Viber SustainGraph schema',
+    icon: '🌍',
+    yaml: `id: https://schemalink.biodata.di.unimi.it/sustaingraph_schema
+
+default_range: string
+
+name: sustaingraph_schema
+title: SustainGraph
+
+description: >-
+  Schema for extracting sustainability facts (SDG indicators, goals and targets,
+  NDC commitments, EU country specific recommendations and geographic areas)
+  that match Bio-Viber's SustainGraph knowledge graph schema.
+
+general_relation_annotation_rules: >-
+  Only extract relationships explicitly stated in the text.
+  Never extract a relation where the subject and the object refer to the same entity.
+
+license: https://creativecommons.org/publicdomain/zero/1.0/
+
+prefixes:
+  linkml: https://w3id.org/linkml/
+  ontogpt: http://w3id.org/ontogpt/
+
+imports:
+  - ontogpt:core
+  - linkml:types
+
+classes:
+
+  IndicatorHasObservationsNUTS3Relationship:
+    is_a: Triple
+    description: A triple where the subject is an SDG indicator that has observations (reported data values) for the object NUTS level 3 region.
+    slot_usage:
+      subject:
+        range: Indicator
+      object:
+        range: NUTS3
+      predicate:
+        range: IndicatorHasObservationsNUTS3Predicate
+    annotations:
+      prompt.examples: the unemployment rate is reported for Arr. Antwerpen
+
+  IndicatorHasObservationsNUTS3Predicate:
+    is_a: RelationshipType
+    attributes:
+      label:
+        description: The predicate for the IndicatorHasObservationsNUTS3 relationships.
+      id:
+        pattern: 'has observations'
+
+  IndicatorHasObservationsNUTS2Relationship:
+    is_a: Triple
+    description: A triple where the subject is an SDG indicator that has observations (reported data values) for the object NUTS level 2 region.
+    slot_usage:
+      subject:
+        range: Indicator
+      object:
+        range: NUTS2
+      predicate:
+        range: IndicatorHasObservationsNUTS2Predicate
+    annotations:
+      prompt.examples: the at-risk-of-poverty rate is reported for Lombardia
+
+  IndicatorHasObservationsNUTS2Predicate:
+    is_a: RelationshipType
+    attributes:
+      label:
+        description: The predicate for the IndicatorHasObservationsNUTS2 relationships.
+      id:
+        pattern: 'has observations'
+
+  IndicatorHasObservationsNUTS1Relationship:
+    is_a: Triple
+    description: A triple where the subject is an SDG indicator that has observations (reported data values) for the object NUTS level 1 region.
+    slot_usage:
+      subject:
+        range: Indicator
+      object:
+        range: NUTS1
+      predicate:
+        range: IndicatorHasObservationsNUTS1Predicate
+    annotations:
+      prompt.examples: life expectancy at birth is reported for Vlaams Gewest
+
+  IndicatorHasObservationsNUTS1Predicate:
+    is_a: RelationshipType
+    attributes:
+      label:
+        description: The predicate for the IndicatorHasObservationsNUTS1 relationships.
+      id:
+        pattern: 'has observations'
+
+  IndicatorHasObservationsFUARelationship:
+    is_a: Triple
+    description: A triple where the subject is an SDG indicator that has observations (reported data values) for the object functional urban area.
+    slot_usage:
+      subject:
+        range: Indicator
+      object:
+        range: FUA
+      predicate:
+        range: IndicatorHasObservationsFUAPredicate
+    annotations:
+      prompt.examples: PM2.5 exposure is measured for the functional urban area of Antwerpen
+
+  IndicatorHasObservationsFUAPredicate:
+    is_a: RelationshipType
+    attributes:
+      label:
+        description: The predicate for the IndicatorHasObservationsFUA relationships.
+      id:
+        pattern: 'has observations'
+
+  IndicatorHasObservationsCityRelationship:
+    is_a: Triple
+    description: A triple where the subject is an SDG indicator that has observations (reported data values) for the object city.
+    slot_usage:
+      subject:
+        range: Indicator
+      object:
+        range: City
+      predicate:
+        range: IndicatorHasObservationsCityPredicate
+    annotations:
+      prompt.examples: the share of green urban areas is reported for Mechelen
+
+  IndicatorHasObservationsCityPredicate:
+    is_a: RelationshipType
+    attributes:
+      label:
+        description: The predicate for the IndicatorHasObservationsCity relationships.
+      id:
+        pattern: 'has observations'
+
+  IndicatorHasObservationsAreaRelationship:
+    is_a: Triple
+    description: A triple where the subject is an SDG indicator that has observations (reported data values) for the object country or geographic area.
+    slot_usage:
+      subject:
+        range: Indicator
+      object:
+        range: Area
+      predicate:
+        range: IndicatorHasObservationsAreaPredicate
+    annotations:
+      prompt.examples: the proportion of population below the national poverty line is reported for Egypt
+
+  IndicatorHasObservationsAreaPredicate:
+    is_a: RelationshipType
+    attributes:
+      label:
+        description: The predicate for the IndicatorHasObservationsArea relationships.
+      id:
+        pattern: 'has observations'
+
+  NDCAssociatedWithTargetRelationship:
+    is_a: Triple
+    description: A triple where the subject is an NDC commitment or action that contributes to the object SDG target.
+    slot_usage:
+      subject:
+        range: NDC
+      object:
+        range: Target
+      predicate:
+        range: NDCAssociatedWithTargetPredicate
+    annotations:
+      prompt.examples: the commitment to expand renewable energy is associated with SDG target 7.2
+
+  NDCAssociatedWithTargetPredicate:
+    is_a: RelationshipType
+    attributes:
+      label:
+        description: The predicate for the NDCAssociatedWithTarget relationships.
+      id:
+        pattern: 'associated with'
+
+  NDCRefersToAreaAreaRelationship:
+    is_a: Triple
+    description: A triple where the subject is an NDC commitment or action and the object is the country that made it.
+    slot_usage:
+      subject:
+        range: NDC
+      object:
+        range: Area
+      predicate:
+        range: NDCRefersToAreaAreaPredicate
+    annotations:
+      prompt.examples: Algeria commits to reduce gas flaring
+
+  NDCRefersToAreaAreaPredicate:
+    is_a: RelationshipType
+    attributes:
+      label:
+        description: The predicate for the NDCRefersToAreaArea relationships.
+      id:
+        pattern: 'refers to area'
+
+  CSRAssociatedWithGoalRelationship:
+    is_a: Triple
+    description: A triple where the subject is a Country Specific Recommendation that relates to the object Sustainable Development Goal.
+    slot_usage:
+      subject:
+        range: CSR
+      object:
+        range: Goal
+      predicate:
+        range: CSRAssociatedWithGoalPredicate
+    annotations:
+      prompt.examples: the recommendation to boost labour market participation of women is associated with SDG 5
+
+  CSRAssociatedWithGoalPredicate:
+    is_a: RelationshipType
+    attributes:
+      label:
+        description: The predicate for the CSRAssociatedWithGoal relationships.
+      id:
+        pattern: 'associated with'
+
+  CSRRefersToAreaAreaRelationship:
+    is_a: Triple
+    description: A triple where the subject is a Country Specific Recommendation and the object is the member state it is addressed to.
+    slot_usage:
+      subject:
+        range: CSR
+      object:
+        range: Area
+      predicate:
+        range: CSRRefersToAreaAreaPredicate
+    annotations:
+      prompt.examples: the Council recommends that Italy boost labour market participation of women
+
+  CSRRefersToAreaAreaPredicate:
+    is_a: RelationshipType
+    attributes:
+      label:
+        description: The predicate for the CSRRefersToAreaArea relationships.
+      id:
+        pattern: 'refers to area'
+
+  Indicator:
+    is_a: NamedEntity
+    description: >-
+      An SDG indicator: a statistical measure used to monitor progress towards the Sustainable Development Goals.
+    annotations:
+      prompt.examples: >-
+        proportion of population living below the national poverty line, unemployment rate, greenhouse gas emissions per capita
+
+  NDC:
+    is_a: NamedEntity
+    description: >-
+      A commitment, action, target or need stated in a country's Nationally Determined Contribution (NDC) under the Paris Agreement. Extract the full statement.
+    annotations:
+      prompt.examples: >-
+        Reduce rural peoples' dependence on fuel for cooking and heating; Regeneration of at least 40% of existing degraded forests and rangeland areas
+
+  CSR:
+    is_a: NamedEntity
+    description: >-
+      A Country Specific Recommendation (CSR) issued by the Council of the European Union to a member state in the European Semester. Extract the full recommendation.
+    annotations:
+      prompt.examples: >-
+        Boost labour market participation of women, including by enhancing quality childcare services
+
+  Goal:
+    is_a: NamedEntity
+    description: >-
+      One of the 17 Sustainable Development Goals (SDGs).
+    annotations:
+      prompt.examples: >-
+        End poverty in all its forms everywhere, SDG 13, Zero hunger, Climate action
+
+  Target:
+    is_a: NamedEntity
+    description: >-
+      One of the 169 targets of the Sustainable Development Goals.
+    annotations:
+      prompt.examples: >-
+        By 2030, eradicate extreme poverty for all people everywhere; Target 1.3; SDG target 7.2
+
+  Area:
+    is_a: NamedEntity
+    description: >-
+      A country or other geographic area of the world.
+    annotations:
+      prompt.examples: >-
+        Algeria, Egypt, Italy, Germany
+
+  NUTS1:
+    is_a: NamedEntity
+    description: >-
+      A NUTS level 1 region of the European Union (major socio-economic region).
+    annotations:
+      prompt.examples: >-
+        Vlaams Gewest, Région wallonne, Nord-Ovest, Bayern
+
+  NUTS2:
+    is_a: NamedEntity
+    description: >-
+      A NUTS level 2 region of the European Union (basic region for regional policies).
+    annotations:
+      prompt.examples: >-
+        Prov. Antwerpen, Lombardia, Andalucía
+
+  NUTS3:
+    is_a: NamedEntity
+    description: >-
+      A NUTS level 3 region of the European Union (small region, e.g. a province or district).
+    annotations:
+      prompt.examples: >-
+        Arr. Antwerpen, Arr. Mechelen, Milano
+
+  FUA:
+    is_a: NamedEntity
+    description: >-
+      A Functional Urban Area: a city together with its commuting zone.
+    annotations:
+      prompt.examples: >-
+        Bruxelles/Brussel/Leuven, Antwerpen, Milano
+
+  City:
+    is_a: NamedEntity
+    description: >-
+      A European city (urban centre).
+    annotations:
+      prompt.examples: >-
+        Bruxelles/Brussel, Antwerpen, Mechelen
+`,
+  },
 ];

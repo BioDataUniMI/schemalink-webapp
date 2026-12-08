@@ -167,6 +167,18 @@ const KG_SCHEMA_RELATIONS = {
     'Gene - Gene': ['Gene - INTERACTS_WITH - Gene'],
     'Molecular_function - Gene': ['Molecular_function - INTERACTS_WITH - Gene'],
   },
+  SustainGraph: {
+    'Indicator - NUTS3': ['Indicator - HAS_OBSERVATIONS - NUTS3'],
+    'Indicator - NUTS2': ['Indicator - HAS_OBSERVATIONS - NUTS2'],
+    'Indicator - NUTS1': ['Indicator - HAS_OBSERVATIONS - NUTS1'],
+    'Indicator - FUA': ['Indicator - HAS_OBSERVATIONS - FUA'],
+    'Indicator - City': ['Indicator - HAS_OBSERVATIONS - City'],
+    'Indicator - Area': ['Indicator - HAS_OBSERVATIONS - Area'],
+    'NDC - Target': ['NDC - ASSOCIATED_WITH - Target'],
+    'NDC - Area': ['NDC - REFERS_TO_AREA - Area'],
+    'CSR - Goal': ['CSR - ASSOCIATED_WITH - Goal'],
+    'CSR - Area': ['CSR - REFERS_TO_AREA - Area'],
+  },
 };
 
 const KG_OPTIONS = Object.keys(KG_SCHEMA_RELATIONS);
@@ -296,7 +308,7 @@ class Header extends PureComponent {
     streamLogWidth: 210,  // activity panel width in px (resizable)
     exportDropdownOpen: false,
     selectedPubmedArticle: null,  // { pmid, title, abstract, authors, year, journal }
-    extractSelectedKG: null,      // 'miRNA-KG' | 'PKT-KG' | 'Hetionet' | 'PrimeKG' | 'OptimusKG' — Bio-Viber tab
+    extractSelectedKG: null,      // 'miRNA-KG' | 'PKT-KG' | 'Hetionet' | 'PrimeKG' | 'OptimusKG' | 'SustainGraph' — Bio-Viber tab
     bioViberSending: false,
     bioViberError: null,
     // Extract modal top-level tabs
@@ -2646,7 +2658,8 @@ class Header extends PureComponent {
                                 const id = rnacentralId(v);
                                 return id ? { label, id } : withHsaPrefix(label);
                               }
-                              return v.id || JSON.stringify(v);
+                              // Ungrounded mentions (e.g. SustainGraph, which has no ontologies) go as their label.
+                              return v.id || label || JSON.stringify(v);
                             };
                             const toBioViberPredicate = p => (typeof p === 'object' && p !== null ? (p.id || JSON.stringify(p)) : String(p ?? ''));
 
