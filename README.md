@@ -57,6 +57,7 @@ Web-based tool for drawing schemas, powered by
     
 6. Open a new shell tab, and start the webapp:
     - cd schemalink-webapp
+    - Use Node.js 24.24.0. With nvm, run `nvm install` and `nvm use` to read `.nvmrc`.
     - cp -n apps/arrows-ts/.env.template apps/arrows-ts/.env
     - Review the endpoints in `apps/arrows-ts/.env`. The template uses the hosted API.
     - npm install
