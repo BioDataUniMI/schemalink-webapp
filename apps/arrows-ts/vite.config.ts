@@ -4,13 +4,26 @@ import react from '@vitejs/plugin-react';
 import viteTsConfigPaths from 'vite-tsconfig-paths';
 
 export default defineConfig({
+  root: __dirname,
+  build: {
+    outDir: '../../dist/apps/arrows-ts',
+    reportCompressedSize: true,
+    commonjsOptions: {
+      transformMixedEsModules: true,
+    },
+  },
   cacheDir: '../../node_modules/.vite/arrows-ts',
 
   server: {
     port: 4200,
     host: '0.0.0.0',
     fs: { allow: ['../../node_modules/semantic-ui-css/themes/default/assets'] },
-    allowedHosts: ['helix.biodata.di.unimi.it', 'schemalink.biodata.di.unimi.it', 'schemalink.anacleto.di.unimi.it', 'localhost'],
+    allowedHosts: [
+      'helix.biodata.di.unimi.it',
+      'schemalink.biodata.di.unimi.it',
+      'schemalink.anacleto.di.unimi.it',
+      'localhost',
+    ],
   },
 
   preview: {
@@ -35,6 +48,11 @@ export default defineConfig({
   // },
 
   test: {
+    reporters: ['default'],
+    coverage: {
+      reportsDirectory: '../../coverage/apps/arrows-ts',
+      provider: 'v8',
+    },
     globals: true,
     cache: {
       dir: '../../node_modules/.vitest',

@@ -5,9 +5,10 @@ system.](https://nx.dev)** ✨
 
 ## Development server
 
-1. Create `apps/arrows-ts/.env` and populate using `apps/arrows-ts/.env.sample`
-   as an example;
-2. Run `nx serve arrows-ts` for a dev server;
+1. On a new checkout, run `cp -n apps/arrows-ts/.env.template apps/arrows-ts/.env`.
+   Review the API endpoints before starting. The template points to the hosted API.
+   Keep credentials in the backend. Vite exposes `VITE_*` values to the browser.
+2. Run `npx nx serve arrows-ts --host 127.0.0.1`.
 3. Navigate to <http://localhost:4200/>.
 
 The app will automatically reload if you change any of the source files.

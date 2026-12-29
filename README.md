@@ -1,9 +1,9 @@
-# [SchemaLink](https://schemalink.biodata.di.unimi.it/)
+# [SchemaLink](https://schemalink.anacleto.di.unimi.it/)
 
 <img src="./apps/arrows-ts/public/arrows_logo.svg" alt="SchemaLink logo" width="300" />
 
-Web-based tool for drawing schemas.
-
+Web-based tool for drawing schemas, powered by
+[AnacletoLAB](https://anacletolab.di.unimi.it/).
 
 ## Run locally
 
@@ -46,7 +46,7 @@ Web-based tool for drawing schemas.
     
 5. Open a new shell tab, and start the API:
     - cd schemalink-api
-    - cp .env.template .env
+    - cp -n .env.template .env
     - Open `.env` and fill in your values:
         - `OPENAI_API_KEY` — required for intelligent operations
         - `ADMIN_EMAIL` and `EMAIL_PASSWORD` — required for gmail-based functionalities (app password can be generated at: https://myaccount.google.com/apppasswords)
@@ -57,9 +57,11 @@ Web-based tool for drawing schemas.
     
 6. Open a new shell tab, and start the webapp:
     - cd schemalink-webapp
+    - cp -n apps/arrows-ts/.env.template apps/arrows-ts/.env
+    - Review the endpoints in `apps/arrows-ts/.env`. The template uses the hosted API.
     - npm install
     - npm audit fix
-    - npx nx serve arrows-ts
+    - npx nx serve arrows-ts --host 127.0.0.1
     
     Note: Ensure the webapp runs on port 4200 (check that the port is free). 
     

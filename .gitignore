@@ -40,3 +40,8 @@ migrations.json
 Thumbs.db
 node_modules
 dist
+.nx/cache
+.env
+.env.*
+!.env.template
+!.env.example

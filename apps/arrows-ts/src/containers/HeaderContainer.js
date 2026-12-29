@@ -28,7 +28,6 @@ import {
 import { ActionCreators as UndoActionCreators } from 'redux-undo';
 import { nodeSeparation } from '../actions/import';
 import { importNodesAndRelationships, setSchemaProperties } from '../actions/graph';
-import { on } from 'events';
 
 const mapStateToProps = (state) => {
   return {
