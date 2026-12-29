@@ -24,7 +24,7 @@ export default function storage(
       return {
         mode: 'LOCAL_STORAGE',
         status: 'POST',
-        fileId: generateLocalFileId(),
+        fileId: action.fileId ?? generateLocalFileId(),
       };
     }
     case 'PICK_DIAGRAM': {

@@ -21,7 +21,7 @@ import EnumRegexContainer from '../containers/EnumRegexContainer';
 import OntologiesContainer from '../containers/OntologiesContainer';
 import { handlePaste, nodeSeparation, tryImport } from '../actions/import';
 import { handleCopy } from '../actions/export';
-import { clearGraph } from '../actions/storage';
+import { clearGraph, newLocalStorageDiagram } from '../actions/storage';
 import { clearSelection } from '../actions/selection';
 import { getOntologies } from '../selectors';
 import { SCHEMA_TEMPLATES } from '../data/schemaTemplates';
@@ -31,6 +31,8 @@ import { loginSuccess } from '../actions/applicationDialogs';
 
 import './App.css';
 import ContextMenu from '../components/ContextMenu';
+import { SchemaChecker } from '../components/SchemaChecker';
+import { SchemaMonitorProvider } from '../components/SchemaMonitor';
 import GptModal from '../components/GptModal';
 import { ArrowsState } from '../reducers';
 import { Dispatch } from 'redux';
@@ -164,6 +166,7 @@ class App extends Component<AppProps, AppState> {
           userData={this.props.userData}
           onOpenTemplates={() => this.setState({ templatesOpen: true })}
         />
+        <SchemaMonitorProvider>
         <section
           style={{
             flex: 2,
@@ -173,6 +176,7 @@ class App extends Component<AppProps, AppState> {
         >
           <div data-tour="canvas" style={{ flex: 1, display: 'flex', position: 'relative' }}>
             <GraphContainer />
+            {import.meta.env.VITE_OPENAI_ENABLED && <SchemaChecker />}
             {/* Empty canvas hint */}
             {this.props.nodeCount === 0 && (
               <div style={{
@@ -243,6 +247,7 @@ class App extends Component<AppProps, AppState> {
             </aside>
           )}
         </section>
+        </SchemaMonitorProvider>
         {import.meta.env.VITE_OPENAI_ENABLED && <ContextMenu userData={this.props.userData} />}
         {import.meta.env.VITE_OPENAI_ENABLED && <GptModal />}
         {import.meta.env.VITE_OPENAI_ENABLED && <GptExplanationModal />}
@@ -381,7 +386,9 @@ class App extends Component<AppProps, AppState> {
     this.setState({ tourRunning: false });
     if (this.state.tourTemplateLoaded) {
       setTimeout(() => {
-        this.props.dispatch(clearGraph() as any);
+        // Leave no copy of the example: the new schema takes its file.
+        this.props.dispatch(clearGraph());
+        this.props.dispatch(newLocalStorageDiagram() as any);
         this.setState({ tourTemplateLoaded: false });
       }, 500);
     }
@@ -430,7 +437,7 @@ const mapDispatchToProps = (dispatch: Dispatch) => {
       dispatch(handleImportMessage(message)),
     loadTourTemplate: async (separation: number, ontologies: any[]) => {
       const tpl = SCHEMA_TEMPLATES[0];
-      dispatch(clearGraph() as any);
+      dispatch(newLocalStorageDiagram() as any);
       await new Promise(r => setTimeout(r, 100));
       await tryImport(dispatch as any)(tpl.yaml, separation, ontologies, 'LinkML RDF');
       // Deselect everything so the inspector shows schema-level attributes, not the selection panel

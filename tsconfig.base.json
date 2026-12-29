@@ -4,7 +4,7 @@
     "rootDir": ".",
     "sourceMap": true,
     "declaration": false,
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "emitDecoratorMetadata": true,
     "experimentalDecorators": true,
     "importHelpers": true,
@@ -13,14 +13,13 @@
     "lib": ["es2022", "dom"],
     "skipLibCheck": true,
     "skipDefaultLibCheck": true,
-    "baseUrl": ".",
     "paths": {
-      "@neo4j-arrows/api": ["libs/api/src/index.ts"],
-      "@neo4j-arrows/graphics": ["libs/graphics/src/index.ts"],
-      "@neo4j-arrows/linkml": ["libs/linkml/src/index.ts"],
-      "@neo4j-arrows/model": ["libs/model/src/index.ts"],
-      "@neo4j-arrows/ontology-search": ["libs/ontology-search/src/index.ts"],
-      "@neo4j-arrows/selectors": ["libs/selectors/src/index.ts"]
+      "@neo4j-arrows/api": ["./libs/api/src/index.ts"],
+      "@neo4j-arrows/graphics": ["./libs/graphics/src/index.ts"],
+      "@neo4j-arrows/linkml": ["./libs/linkml/src/index.ts"],
+      "@neo4j-arrows/model": ["./libs/model/src/index.ts"],
+      "@neo4j-arrows/ontology-search": ["./libs/ontology-search/src/index.ts"],
+      "@neo4j-arrows/selectors": ["./libs/selectors/src/index.ts"]
     }
   },
   "exclude": ["node_modules", "tmp"]

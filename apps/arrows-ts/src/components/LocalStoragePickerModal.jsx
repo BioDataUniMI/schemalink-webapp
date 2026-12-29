@@ -1,11 +1,12 @@
 import React, { Component } from 'react';
 import { Button, Modal, Table, Checkbox } from 'semantic-ui-react';
 import formatDistanceToNow from 'date-fns/formatDistanceToNow';
+import { groupByName } from '../utils/recentSchemas';
 
 class LocalStoragePickerModal extends Component {
   constructor(props) {
     super(props);
-    this.state = { fileId: null, selectedIds: new Set() };
+    this.state = { fileId: null, selectedIds: new Set(), expanded: new Set() };
   }
 
   onCancel = () => {
@@ -29,9 +30,18 @@ class LocalStoragePickerModal extends Component {
     this.setState({ selectedIds: allSelected ? new Set() : new Set(allIds) });
   };
 
+  onToggleVersions = (fileId) => {
+    const expanded = new Set(this.state.expanded);
+    if (!expanded.delete(fileId)) expanded.add(fileId);
+    this.setState({ expanded });
+  };
+
   render() {
-    const rows = this.props.recentStorage.map((entry) => (
+    const groups = groupByName(this.props.recentStorage);
+    const earlier = groups.flatMap(([, ...copies]) => copies.map(({ fileId }) => fileId));
+    const row = (entry, copies = []) => (
       <Table.Row
+        key={entry.fileId}
         active={this.state.fileId === entry.fileId}
         onClick={() => this.onClickRow(entry.fileId)}
       >
@@ -41,12 +51,35 @@ class LocalStoragePickerModal extends Component {
             onChange={() => this.onToggleSelect(entry.fileId)}
           />
         </Table.Cell>
-        <Table.Cell>{entry.diagramName}</Table.Cell>
+        <Table.Cell>
+          {entry.diagramName}
+          {copies.length > 0 && (
+            <Button
+              basic
+              size="mini"
+              style={{ marginLeft: 10 }}
+              aria-expanded={this.state.expanded.has(entry.fileId)}
+              icon={this.state.expanded.has(entry.fileId) ? 'angle up' : 'angle down'}
+              content={`${copies.length} earlier ${copies.length === 1 ? 'copy' : 'copies'}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                this.onToggleVersions(entry.fileId);
+              }}
+            />
+          )}
+        </Table.Cell>
         <Table.Cell>
           {formatDistanceToNow(entry.timestamp, { addSuffix: true })}
         </Table.Cell>
       </Table.Row>
-    ));
+    );
+    // A selected copy stays visible, so that nothing hidden is deleted.
+    const rows = groups.flatMap(([latest, ...copies]) => [
+      row(latest, copies),
+      ...copies
+        .filter(({ fileId }) => this.state.expanded.has(latest.fileId) || this.state.selectedIds.has(fileId))
+        .map((copy) => row(copy)),
+    ]);
 
     // Determine button states based on selection rules
     const hasSelectedCheckboxes = this.state.selectedIds.size > 0;
@@ -62,7 +95,7 @@ class LocalStoragePickerModal extends Component {
 
     return (
       <Modal size="medium" centered={false} open={true} onClose={this.onCancel}>
-        <Modal.Header>Open diagram from Web Browser local storage</Modal.Header>
+        <Modal.Header>Open schema from Web Browser local storage</Modal.Header>
         <Modal.Content scrolling>
           <Table selectable>
             <Table.Header>
@@ -89,6 +122,15 @@ class LocalStoragePickerModal extends Component {
           </Table>
         </Modal.Content>
         <Modal.Actions>
+          {earlier.length > 0 && (
+            <Button
+              basic
+              floated="left"
+              title="Select every copy except the latest of each schema. Nothing is deleted until you press Delete."
+              content={`Select ${earlier.length} earlier ${earlier.length === 1 ? 'copy' : 'copies'}`}
+              onClick={() => this.setState({ selectedIds: new Set(earlier), fileId: null })}
+            />
+          )}
           <Button onClick={this.onCancel} content="Cancel" />
           <Button
             negative

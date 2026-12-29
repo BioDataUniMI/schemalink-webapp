@@ -35,6 +35,10 @@ export default defineConfig({
     react(),
     viteTsConfigPaths({
       root: '../../',
+      // The paths are relative to this file, not to the ones that extend it
+      projects: ['tsconfig.base.json'],
+      // Resolve the imports of JavaScript files too
+      loose: true,
     }),
   ],
 

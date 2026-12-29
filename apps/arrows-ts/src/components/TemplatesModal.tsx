@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { connect } from 'react-redux';
 import { SCHEMA_TEMPLATES } from '../data/schemaTemplates';
 import { nodeSeparation, tryImport } from '../actions/import';
-import { clearGraph } from '../actions/storage';
+import { newLocalStorageDiagram } from '../actions/storage';
 import { getOntologies } from '../selectors';
 import { ArrowsState } from '../reducers';
 import { Dispatch } from 'redux';
@@ -13,12 +13,12 @@ interface TemplatesModalProps {
   onClose: () => void;
   separation: number;
   ontologies: Ontology[];
-  clearGraph: () => void;
+  newSchema: () => void;
   tryImport: (text: string, separation: number, ontologies: Ontology[], format?: string) => Promise<{ errorMessage?: string }>;
 }
 
 const TemplatesModal: React.FC<TemplatesModalProps> = ({
-  open, onClose, separation, ontologies, clearGraph, tryImport,
+  open, onClose, separation, ontologies, newSchema, tryImport,
 }) => {
   const [loading, setLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +28,7 @@ const TemplatesModal: React.FC<TemplatesModalProps> = ({
   const handleLoad = async (tpl: typeof SCHEMA_TEMPLATES[0]) => {
     setLoading(tpl.name);
     setError(null);
-    clearGraph();
+    newSchema();
     // Small delay to let the graph clear before importing
     await new Promise(r => setTimeout(r, 80));
     const result = await tryImport(tpl.yaml, separation, ontologies, 'LinkML RDF');
@@ -113,7 +113,7 @@ const mapStateToProps = (state: ArrowsState) => ({
 });
 
 const mapDispatchToProps = (dispatch: any) => ({
-  clearGraph: () => dispatch(clearGraph()),
+  newSchema: () => dispatch(newLocalStorageDiagram()),
   tryImport: tryImport(dispatch),
 });
 

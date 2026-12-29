@@ -47,14 +47,18 @@ export enum CommandKind {
   GenerateClassGuidelines,
   GenerateRelationshipGuidelines,
   GenerateSubschemaGuidelines,
-  GenerateSchemaGuidelines
+  GenerateSchemaGuidelines,
+  FixInconsistencies,
+  CoverQuestions,
+  MergeEquivalentClasses,
+  SpecializeClassOntology,
+  AnnotateSchemaDescription
 }
 
 interface Command {
   kind: CommandKind;
   nodes?: string | string[];
   relationships?: string | string[];
-  fullSchema?: string;
 }
 
 interface AddClassSimilarToClass extends Command {
@@ -168,6 +172,20 @@ interface GenerateSubschemaGuidelines extends Command {
   kind: CommandKind.GenerateSubschemaGuidelines;
   nodes?: string[];
   relationships?: string[];
+}
+
+interface MergeEquivalentClasses extends Command {
+  kind: CommandKind.MergeEquivalentClasses;
+  nodes: string[];
+}
+
+interface SpecializeClassOntology extends Command {
+  kind: CommandKind.SpecializeClassOntology;
+  nodes: string[];
+}
+
+interface AnnotateSchemaDescription extends Command {
+  kind: CommandKind.AnnotateSchemaDescription;
 }
 
 interface GenerateSchemaGuidelines extends Command {
@@ -313,10 +331,13 @@ export type CommandType =
   | AddAssociationsSimilarToEntities
   | SuggestRelationships
   | ExtractSuperclass
+  | MergeEquivalentClasses
+  | SpecializeClassOntology
   | GenerateClassGuidelines
   | GenerateRelationshipGuidelines
   | GenerateSubschemaGuidelines
   | GenerateSchemaGuidelines
+  | AnnotateSchemaDescription
   | AnnotateRelationshipOntology
   | AnnotateRelationshipExample
   | AnnotateRelationshipDescription
@@ -357,7 +378,8 @@ const RELATIONSHIP_GUIDELINES = `For a relationship, state what the text must sa
 const GUIDELINES_LIMITS = `DO NOT repeat the description, explain the schema, mention YAML or LinkML, or invent codes and identifiers. If annotation_rules are already present, keep their requirements and improve them.`;
 
 export const computePrompt = (command: CommandType): string => {
-  const INTRO = 'From the LinkML schema provided below, ';
+  // The API adds what each request needs of the schema.
+  const INTRO = 'In my LinkML schema, ';
 
   const classesPart =
     (command.nodes && command.nodes.length > 0)
@@ -400,43 +422,30 @@ export const computePrompt = (command: CommandType): string => {
     case CommandKind.AddClassSimilarToClass:
       return `${INTRO}add a new class that is semantically similar to ${command.nodes}.
 Define exactly one new class with is_a: NamedEntity and a description in the same domain as the selected class. Do not output predicates or triples.
-Return ONLY the yaml code chunk containing the new class.
-
-${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the new class.`;
     case CommandKind.AddAttributesToClass:
       return `${INTRO}add relevant attributes to the class named ${command.nodes}.
 Ensure that the proposed attributes align with the semantics of the class ${command.nodes}.
-Return ONLY the yaml code chunk containing the updated class named ${command.nodes}.
-
-${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the updated class named ${command.nodes}.`;
     case CommandKind.AddAttributesDescription:
       return `${INTRO}add relevant descriptions to the attributes of the class named ${command.nodes}.
 Ensure that the proposed description for the attributes align with the semantics of the class ${command.nodes}.
-Return ONLY the yaml code chunk containing the updated class named ${command.nodes}.
-
-${command.fullSchema}`;
-    // vedi codice Python ed elimina "Do NOT add any new line between the returned classes." una volta aggiornato limport con mixins in schemalink
+Return ONLY the yaml code chunk containing the updated class named ${command.nodes}.`;
     case CommandKind.AddParentClass:
-      return `${INTRO}enhance the parent class for the class named ${command.nodes}.
-Ensure that ${command.nodes} has a single parent class. If an appropriate class does not exist in the schema, create one.
-Note that the new class name MUST be different from NamedEntity. Specify its is_a attribute to be either NamedEntity or another relevant class within the existing hierarchy, without introducing the NamedEntity class itself.
-Return ONLY the yaml code chunk containing the updated class named ${command.nodes} and any new class created. Do NOT add any new line between the returned classes.
-
-${command.fullSchema}`;
+      return `${INTRO}give the class named ${command.nodes} a parent class: a more general class, so that every ${command.nodes} is one of them.
+Use a class of the schema if one fits. Otherwise create it, with a description and with is_a set to NamedEntity or to a class of the schema.
+The is_a of ${command.nodes} MUST become the name of its parent, which is never NamedEntity.
+Return ONLY the yaml code chunk containing the updated class named ${command.nodes} and its parent, if it is new.`;
     case CommandKind.AddChildClass:
       return `${INTRO}introduce one or more child classes for the class named ${command.nodes}.
 Specify their is_a attribute to be ${command.nodes}.
-Return ONLY the yaml code chunk containing the new class(es).
-
-${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the new class(es).`;
     case CommandKind.AddClassAssociatedToClass:
       return `${INTRO}add a new class that can be in a relationship with ${command.nodes}.
 First define the new class with is_a: NamedEntity and a description. Use the same domain as the selected class. Never reference an undefined class.
 Add one or more new associations between the newly introduced class and ${command.nodes}.
 For each relationship, introduce a predicate (a class characterized by is_a: RelationshipType) and a new relationship (a class characterized by is_a: Triple).
-Return ONLY YAML under classes: with the new NamedEntity first, then its RelationshipType and Triple. Check that all three definitions are present.
-
-${command.fullSchema}`;
+Return ONLY YAML under classes: with the new NamedEntity first, then its RelationshipType and Triple. Check that all three definitions are present.`;
     case CommandKind.AnnotateClassOntology:
       return `${INTRO}introduce one or more ontologies that are suitable for describing the class named ${command.nodes}.
 To propose a better result, consider the annotators nested attribute within annotations to specify the ontology. Example:
@@ -444,9 +453,7 @@ To propose a better result, consider the annotators nested attribute within anno
       annotators: sqlite:obo:mondo, sqlite:obo:hp
 
 Return only the list of ontologies separated by commas e.g.:
-sqlite:obo:mondo, sqlite:obo:hp
-
-${command.fullSchema}`;
+sqlite:obo:mondo, sqlite:obo:hp`;
     case CommandKind.AnnotateClassExample:
       return `${INTRO}add example instances to the class named ${command.nodes}. Focus on adding examples that are not already present within that class.
 To propose a better result, consider the prompt.examples nested attribute within annotations to specify the examples. Example:
@@ -455,164 +462,118 @@ To propose a better result, consider the prompt.examples nested attribute within
         spinal muscular atrophy type 0, primary tuberculous, lymphadenitis, RDH12-related dominant retinopathy
 Ensure that the new instances are aligned with the overall schema structure.
 Do not describe examples. Return only a comma-separated list of examples in a single row and separate them with commas e.g.:
-spinal muscular atrophy type 0, primary tuberculous
-
-${command.fullSchema}`;
+spinal muscular atrophy type 0, primary tuberculous`;
     case CommandKind.AnnotateClassDescription:
       return `${INTRO}add a detailed description to the class ${command.nodes} in its "description" slot.
 Ensure that the description aligns with the overall schema structure.
 Return ONLY the new description without additional details or context e.g.:
-A disease is a particular abnormal condition that negatively affects the structure or function of part or all of an organism, and that is not due to any immediate external injury.
-
-${command.fullSchema}`;
+A disease is a particular abnormal condition that negatively affects the structure or function of part or all of an organism, and that is not due to any immediate external injury.`;
     case CommandKind.FixClassName:
       return `${INTRO}if you retain it necessary, rename the class named ${command.nodes} to better reflect its role and context within the schema.
 Prevent the class from having the same name used by other classes by using synonyms. Ensure the new name enhances clarity and preserves the intended meaning.
 Return only the new name without additional details or context e.g.:
-Drug
-
-${command.fullSchema}`;
+Drug`;
     case CommandKind.FixClassDescription:
       return `${INTRO}if you retain it necessary, update/improve the description belonging to the class named ${command.nodes}.
 Ensure the new description enhances clarity and is coherent to the class semantics.
 Return ONLY the new description without additional details or context e.g.:
-A drug is a substance used in the diagnosis, treatment, or prevention of a disease.
-
-${command.fullSchema}`;
+A drug is a substance used in the diagnosis, treatment, or prevention of a disease.`;
     case CommandKind.FixClassAttributesName:
       return `${INTRO}if you retain it necessary, update the attributes' name belonging to the class named ${command.nodes}.
 Rename them better to reflect their role and context within the class and the schema. Ensure the new names enhance clarity and preserve the intended meaning.
-Return ONLY the yaml code chunk containing the updated class named ${command.nodes}.
-
-${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the updated class named ${command.nodes}.`;
     case CommandKind.FixClassAttributesDescription:
       return `${INTRO}if you retain it necessary, update the description of the attributes belonging to the class named ${command.nodes}.
 Refine it to reflect the role and context of the attributes within the class and the schema.
 Ensure the new descriptions enhance clarity and preserve the intended meaning.
-Return ONLY the yaml code chunk containing the updated class named ${command.nodes}.
-
-${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the updated class named ${command.nodes}.`;
     case CommandKind.FixClassAttributesType:
       return `${INTRO}review the attributes within the class named ${command.nodes} and, if necessary, update their types to better reflect their intended semantics. Use the range: slot within an attribute to specify its type.
 Examples: 1- string-type attributes like identifiers or values might benefit from restrictions such as integers (range: integer) to confine their values; 2- multivalued: true specifies that an attribute is a list.
 Ensure that any changes to attribute names enhance clarity while preserving the original meaning.
-Return ONLY the yaml code chunk containing the updated class named ${command.nodes}.
-
-${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the updated class named ${command.nodes}.`;
     case CommandKind.FixClassExample:
       return `${INTRO}if you retain it necessary, update/improve the examples belonging to the class named ${command.nodes}.
 Consider the prompt.examples attribute within annotations of the class to better understand how to chose examples.
 Do not describe examples.
 Ensure the new examples enhance clarity and are coherent to the class semantics.
 Return ONLY the list of examples in a single row and separate them with commas e.g.:
-spinal muscular atrophy type 0, primary tuberculous
-
-${command.fullSchema}`;
+spinal muscular atrophy type 0, primary tuberculous`;
     case CommandKind.ExplainClass:
       return `${INTRO}explain in human-friendly terms the class ${command.nodes}.
-The explanation should include details on its role within the schema, its relation to other classes, and any examples provided.
-
-${command.fullSchema}`;
+The explanation should include details on its role within the schema, its relation to other classes, and any examples provided.`;
     case CommandKind.AddAttributesToRelationship:
       return `${INTRO}add relevant attributes to the relationship named ${command.relationships}Relationship. Add them in the slot_usage slot.
 Ensure that the proposed attributes align with the semantics of the relationship ${command.relationships}Relationship.
-Return ONLY the yaml code chunk containing the updated class named ${command.relationships}Relationship.
-
-${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the updated class named ${command.relationships}Relationship.`;
     case CommandKind.AddRelationshipAttributesDescription:
       return `${INTRO}add relevant descriptions to the attributes of the relationship named ${command.relationships}Relationship.
 Ensure that the proposed description for the attributes align with the semantics of the relationship ${command.relationships}Relationship.
-Return ONLY the yaml code chunk containing the updated class named ${command.relationships}Relationship.
-
-${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the updated class named ${command.relationships}Relationship.`;
     case CommandKind.AnnotateRelationshipOntology:
       return `${INTRO}introduce or add one or more ontologies that are suitable for describing the predicate ${command.relationships}Predicate e.g. sqlite:obo:ro, sqlite:obo:so.
 NOTE that the format for specifying ontologies is e.g. sqlite:obo:ro for relations ontology (RO).
 Use the annotations → annotators nested attributes in the context to better understand how to choose the ontology.
 Return only the list of ontologies separated by commas e.g.:
-sqlite:obo:ro, sqlite:obo:so
-
-${command.fullSchema}`;
+sqlite:obo:ro, sqlite:obo:so`;
     case CommandKind.AnnotateRelationshipExample:
       return `${INTRO}add example instances to the association ${command.relationships}Relationship.
 Consider the prompt.examples nested attribute within annotations of Triples in the context to better understand how to chose examples.
 Do not describe examples, and separate instances with commas.
 Ensure that the new instances are aligned with the overall schema structure.
 Return only a comma-separated list of examples in a single row and separate them with commas e.g.:
-metformim - treats - cancer, cancer - is treated by - metformim, RELA - interacts with - NFKB1
- 
-${command.fullSchema}`;
+metformim - treats - cancer, cancer - is treated by - metformim, RELA - interacts with - NFKB1`;
     case CommandKind.AnnotateRelationshipDescription:
       return `${INTRO}add a detailed description to the association ${command.relationships}Relationship.
 Ensure that the description aligns with the overall schema structure.
 Return ONLY the new description without additional details or context e.g.:
-A relationship that connects diseases to drugs in the context of treatment.
-
-${command.fullSchema}`;
+A relationship that connects diseases to drugs in the context of treatment.`;
     case CommandKind.FixRelationshipName:
       return `${INTRO}if you retain it necessary, update the predicate named ${command.relationships}Predicate by introducing or modifying its id attribute using a pattern to better reflect its role and context within the schema.
 Use the attribute -> id -> pattern below as a guideline to create a more descriptive and contextually relevant name.
 Ensure the new name enhances clarity and preserves the intended meaning.
 Return ONLY the new name without additional details or context e.g.:
-is treated by
-
-${command.fullSchema}`;
+is treated by`;
     case CommandKind.FixRelationshipDescription:
       return `${INTRO}if you retain it necessary, update/improve the description belonging to the relationship named ${command.relationships}Relationship.
-Return only a clear description consistent with the relationship semantics.
-
-${command.fullSchema}`;
+Return only a clear description consistent with the relationship semantics.`;
     case CommandKind.FixRelationshipAttributesName:
       return `${INTRO}if you retain it necessary, update the attributes belonging to the relationship named ${command.relationships}Relationship.
 Rename them better to reflect their role and context within the class and the schema.
 Ensure the new names enhance clarity and preserve the intended meaning.
-Return ONLY the yaml code chunk containing the updated relationship named ${command.relationships}Relationship.
-
-${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the updated relationship named ${command.relationships}Relationship.`;
     case CommandKind.FixRelationshipAttributesType:
       return `${INTRO}review the attributes within the relationship named ${command.relationships}Relationship and, if necessary, fix/improve/update their types to better reflect their intended semantics.
 Consider the range: slot within an attribute in the context to better understand how to fix the type.
 Examples: 1- string-type attributes like values might benefit from restrictions such as integers (range: integer) to confine their values; 2- multivalued: true specifies that an attribute is a list.
 Ensure that any changes to attribute names enhance clarity while preserving the original meaning.
-Return ONLY the yaml code chunk containing the updated relationship named ${command.relationships}Relationship.
-
-${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the updated relationship named ${command.relationships}Relationship.`;
     case CommandKind.FixRelationshipOntology:
       return `${INTRO}propose new, remove, or fix ontologies that could be used to annotate the predicate named ${command.relationships}Predicate e.g. sqlite:obo:ro, sqlite:obo:so.
 NOTE that the format for specifying ontologies is e.g. sqlite:obo:ro for relations ontology (RO).
 Consider annotations → annotators nested attribute in the context to better choose the ontology and report ontology prefix(es) as well.
 Return only the list of ontologies separated by commas e.g.:
-sqlite:obo:ro, sqlite:obo:so
-
-${command.fullSchema}`;
+sqlite:obo:ro, sqlite:obo:so`;
     case CommandKind.FixRelationshipExample:
       return `${INTRO}if you retain it necessary, update/fix/improve the examples belonging to the relationship named ${command.relationships}Relationship.
 Consider the prompt.examples attribute within annotations of Triples in the context to better understand how to chose examples.
 Do not describe examples.
 Ensure the new examples enhance clarity and are coherent to the relationship semantics.
 Return only a comma-separated list of examples in a single row and separate them with commas e.g.:
-metformim - treats - cancer, cancer - is treated by - metformim, RELA - interacts with - NFKB1
-
-${command.fullSchema}`;
+metformim - treats - cancer, cancer - is treated by - metformim, RELA - interacts with - NFKB1`;
     case CommandKind.ExplainRelationship:
       return `${INTRO}explain in human-friendly terms the relationship ${command.relationships}Relationship.
-The explanation should include details on its role within the schema and any examples provided.
-
-    ${command.fullSchema}`;
+The explanation should include details on its role within the schema and any examples provided.`;
         case CommandKind.AddClassesSimilarToEntities:
       return `${INTRO}add one or more new classes that semantically fit the context defined by the subschema${contextPart ? ` which includes the following ${contextPart}` : ""}.
 The new classes should logically extend or complement the meaning and structure of these existing classes and relationships.
 DO NOT add any relationships or predicates.
-Return ONLY the yaml code chunk containing the new classes.
-
-    ${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the new classes.`;
     case CommandKind.AddAssociationsSimilarToEntities:
       return `${INTRO}add one or more new relationships that semantically fit the context defined by the subschema${contextPart ? ` which includes the following ${contextPart}` : ""}.
 The new relationships should logically extend or complement the meaning and structure of these existing classes and relationships.
 Each relationship must connect to an existing class. If you introduce a new endpoint, include its full class definition (is_a: NamedEntity and a description or attributes).
-Return YAML under classes: with the Triple, its RelationshipType predicate, and any new class. Include slot_usage with subject, object and predicate ranges.
-
-${command.fullSchema}`;
+Return YAML under classes: with the Triple, its RelationshipType predicate, and any new class. Include slot_usage with subject, object and predicate ranges.`;
     case CommandKind.SuggestRelationships:
       return `${INTRO}suggest the most meaningful relationships between the following classes: ${command.nodes.join(', ')}.
 Use only these classes as subject and object, and connect two different classes. DO NOT add or modify classes.
@@ -623,51 +584,46 @@ Name each predicate with a short verb phrase, without class names in it. "subjec
 For each relationship, introduce a predicate (a class characterized by is_a: RelationshipType, with its name in attributes -> id -> pattern) and a new relationship (a class characterized by is_a: Triple).
 Give each relationship a description that explains its meaning in this domain. DO NOT write "A triple where the subject is...".
 Include slot_usage with subject, object and predicate ranges. DO NOT include cardinalities.
-Return ONLY YAML under classes: with the new predicates and relationships.
-
-${command.fullSchema}`;
+Return ONLY YAML under classes: with the new predicates and relationships.`;
     case CommandKind.GenerateClassGuidelines:
       return `${INTRO}write the extraction guidelines for the class ${command.nodes}.
 ${GUIDELINES}
 ${CLASS_GUIDELINES}
 ${GUIDELINES_LIMITS}
-Return ONLY the guidelines.
-
-${command.fullSchema}`;
+Return ONLY the guidelines.`;
     case CommandKind.GenerateRelationshipGuidelines:
       return `${INTRO}write the extraction guidelines for the relationship ${command.relationships}Relationship.
 ${GUIDELINES}
 ${RELATIONSHIP_GUIDELINES}
 ${GUIDELINES_LIMITS}
-Return ONLY the guidelines.
-
-${command.fullSchema}`;
+Return ONLY the guidelines.`;
     case CommandKind.GenerateSubschemaGuidelines:
       return `${INTRO}write the extraction guidelines for each of the following ${contextPart}.
 ${GUIDELINES}
 ${CLASS_GUIDELINES}
 ${RELATIONSHIP_GUIDELINES}
 ${GUIDELINES_LIMITS}
-Return the guidelines of each class and relationship under its name.
-
-${command.fullSchema}`;
+Return the guidelines of each class and relationship under its name.`;
     case CommandKind.GenerateSchemaGuidelines:
       return `${INTRO}write the general extraction guidelines of the schema: one text for entities and one for relations.
 Extraction guidelines tell an annotator, human or LLM, which mentions to extract from a text.
 Write 2 to 4 short imperative sentences for each text, as one paragraph of plain text.
 entities: rules that hold for the mentions of every class, e.g. which kinds of mention to ignore, how to treat generic words, abbreviations and repeated mentions.
 relations: rules that hold for every relationship, e.g. how explicit the text must be, how to treat negated or hypothetical statements.
-DO NOT name any class or relationship of the schema: each has its own annotation_rules. The rules must stay valid if classes are added or removed. DO NOT explain the schema, mention YAML or LinkML, or invent codes and identifiers. If general_entity_annotation_rules or general_relation_annotation_rules are already present, keep their requirements and improve them.
-
-${command.fullSchema}`;
+DO NOT name any class or relationship of the schema: each has its own annotation_rules. The rules must stay valid if classes are added or removed. DO NOT explain the schema, mention YAML or LinkML, or invent codes and identifiers. If general_entity_annotation_rules or general_relation_annotation_rules are already present, keep their requirements and improve them.`;
+    case CommandKind.MergeEquivalentClasses:
+      return `Merge the classes that are different names for the same concept${command.nodes.length ? `, among: ${command.nodes.join(', ')}` : ''}.
+Keep the attributes and relationships of all of them.`;
+    case CommandKind.AnnotateSchemaDescription:
+      return `Write the description of the schema: its domain and the knowledge that it represents.`;
+    case CommandKind.SpecializeClassOntology:
+      return `Suggest ontologies for ${command.nodes.join(', ')} that are more specific than those of its ancestors.`;
     case CommandKind.ExtractSuperclass:
       return `${INTRO}extract one superclass from the following classes: ${command.nodes.join(', ')}.
 subclasses: choose, among these classes only, those that are kinds of the same general concept. Prefer the group that shares the most attributes. Leave out a class that shares attributes only by coincidence.
 attributes: choose, among the shared attributes listed at the end, all those declared by every chosen subclass that have the same meaning in each of them.
 name: name the general concept in PascalCase, so that "every <subclass> is a <name>" is true for each subclass. Be as specific as the subclasses allow, avoid generic names such as Entity, Thing or Item. Name ONE concept: DO NOT join the names of the subclasses or use "And" or "Or" (for Teacher and Student, Person and not TeacherAndStudent). DO NOT use the name of a class already in the schema.
-description: define the general concept in one sentence. Say what it is, DO NOT mention its attributes or its subclasses.
-
-${command.fullSchema}`;
+description: define the general concept in one sentence. Say what it is, DO NOT mention its attributes or its subclasses.`;
     case CommandKind.AnnotateSubschemaOntology:
       return `${INTRO}propose or add relevant ontologies that could be used to annotate relationships and classes of the subschema${contextPart ? ` which includes the following ${contextPart}` : ""}.
 Consider the annotators nested attribute within annotations to better choose the ontology. See also examples below.
@@ -676,9 +632,7 @@ Example for classes:
       annotators: sqlite:obo:mondo, sqlite:obo:hp
 Example for predicates (annotate the predicates, not the relationships):
     annotations:
-      annotators: sqlite:obo:ro, sqlite:obo:so
-
-${command.fullSchema}`;
+      annotators: sqlite:obo:ro, sqlite:obo:so`;
     case CommandKind.AnnotateSubschemaExample:
       return `${INTRO}add example instances to the relationships and the classes belonging to the subschema${contextPart ? ` which includes the following ${contextPart}` : ""}.
 Consider the prompt.example attribute in the context to better understand the expected examples.
@@ -688,26 +642,18 @@ Example for relationships:
 metformim - treats - cancer, cancer - is treated by - metformim, RELA - interacts with - NFKB1
 Example for classes:
 spinal muscular atrophy type 0, primary tuberculous, lymphadenitis, RDH12-related dominant retinopathy
-For each item in pairs, you must output both class_or_relationship_name and examples. Do not omit examples. Do not merge the two fields.
-
-${command.fullSchema}`;
+For each item in pairs, you must output both class_or_relationship_name and examples. Do not omit examples. Do not merge the two fields.`;
     case CommandKind.AnnotateSubschemaDescription:
       return `${INTRO}add or update the descriptions to the relationships and the classes belonging to the subschema${contextPart ? ` which includes the following ${contextPart}` : ""}.
-Consider the class-level description slot within a class or relationship in the context to better understand its purpose. DO NOT take into account descriptions of attributes.
-
-${command.fullSchema}`;
+Consider the class-level description slot within a class or relationship in the context to better understand its purpose. DO NOT take into account descriptions of attributes.`;
     case CommandKind.FixClassesAndAssociationsName:
       return `${INTRO}if you retain it necessary, update the names of the predicates and classes belonging to the subschema${contextPart ? ` which includes the following ${contextPart}` : ""}.
 Note that predicates are named using the id -> pattern: attribute within id e.g. treats, is treated by, interacts with. For predicates only, return the predicate new pattern and not the class name e.g. molecularly interacts with.
-Ensure that the new names enhance clarity and preserve the intended meaning.
-
-${command.fullSchema}`;
+Ensure that the new names enhance clarity and preserve the intended meaning.`;
     case CommandKind.FixClassesAndAssociationsDescription:
       return `${INTRO}if you retain it necessary, add/fix/update the description of${contextPart ? ` the following ${contextPart}` : ""}.
 Consider the description slot within a class or relationship to better understand its purpose. DO NOT take into account descriptions of attributes.
-Ensure the new name enhances clarity and preserves the intended meaning.
-
-${command.fullSchema}`;
+Ensure the new name enhances clarity and preserves the intended meaning.`;
     case CommandKind.FixSubschemaOntology:
       return `${INTRO}if you retain it necessary, add/fix/update an ontology suitable for annotating predicates and classes belonging to the subschema${contextPartPredicates ? ` which includes the following ${contextPartPredicates}` : ""}.
 Consider the annotations --> annotators section in the context to better choose the ontology. See examples below.
@@ -716,9 +662,7 @@ Examples for classes:
       annotators: sqlite:obo:mondo, sqlite:obo:hp
 Examples for predicates (annotate the predicates, not the relationships):
     annotations:
-      annotators: sqlite:obo:ro, sqlite:obo:so
-
-${command.fullSchema}`;
+      annotators: sqlite:obo:ro, sqlite:obo:so`;
     case CommandKind.FixSubschemaExample:
       return `${INTRO}if you retain it necessary, update/improve the examples for the relationships and classes belonging to the subschema${contextPart ? ` which includes the following ${contextPart}` : ""}.
 Consider the prompt.example attribute in the context to better understand the expected examples.
@@ -728,21 +672,16 @@ Example for relationships:
 metformim - treats - cancer, cancer - is treated by - metformim, RELA - interacts with - NFKB1
 Example for classes:
 spinal muscular atrophy type 0, primary tuberculous, lymphadenitis, RDH12-related dominant retinopathy
-For each item in pairs, you must output both class_or_relationship_name and examples. Do not omit examples. Do not merge the two fields.
-
-${command.fullSchema}`;
+For each item in pairs, you must output both class_or_relationship_name and examples. Do not omit examples. Do not merge the two fields.`;
     case CommandKind.FixSubschemaCardinalities:
       return `${INTRO}if you retain it necessary, update/fix/improve the cardinality for the following${relationshipsPart ? ` ${relationshipsPart}` : ""}${classesPart ? ` using the following ${classesPart} as a context` : ""}.
 Specify the cardinalities using the minimum_cardinality and maximum_cardinality attributes as in the context.
 Use nonnegative integer bounds with minimum_cardinality <= maximum_cardinality. Equal bounds such as 1..1 are valid.
 Ensure the new cardinalities enhance clarity and are coherent to the association semantics.
-Return ONLY the yaml code chunk containing the updated relationships.
-
-${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the updated relationships.`;
     case CommandKind.ExplainEntities:
       return `${INTRO}explain in human-friendly terms the portion of the schema${contextPart ? ` which includes the following ${contextPart}` : ""}.
-The explanation should include details on its role within the schema and any examples provided.
-${command.fullSchema}`;
+The explanation should include details on its role within the schema and any examples provided.`;
     case CommandKind.ReifyClass:
       return `${INTRO}reify any attributes that you consider "reifiable" in the class named ${command.nodes}.
 This means creating a new class for each reified attribute and removing them from the class named ${command.nodes}.
@@ -752,26 +691,19 @@ Add one or more new associations between the newly introduced class(es) and ${co
 For each relationship, introduce a predicate (a class characterized by is_a: RelationshipType) and a new relationship (a class characterized by is_a: Triple).
 Ensure that the new relationship(s) fits within the context.
 Do not add comments.
-Return ONLY the yaml code chunk containing the reified class (${command.nodes}), the new class(es), predicates, and relationships.
-
-${command.fullSchema}
-`;
+Return ONLY the yaml code chunk containing the reified class (${command.nodes}), the new class(es), predicates, and relationships.`;
     case CommandKind.FixClassOntology:
       return `${INTRO}propose new relevant or fix ontologies that could be used to annotate the class named ${command.nodes}.
 Consider the annotators nested attribute within annotations in the context to better choose the ontology e.g.
     annotations:
       annotators: sqlite:obo:mondo, sqlite:obo:hp
 Return only the list of ontologies separated by commas e.g.:
-sqlite:obo:mondo, sqlite:obo:hp
-
-${command.fullSchema}`;
+sqlite:obo:mondo, sqlite:obo:hp`;
     case CommandKind.FixRelationshipCardinality:
-      return `${INTRO} if you retain it necessary, update/improve the cardinality of the relationship named
+      return `${INTRO}if you retain it necessary, update/improve the cardinality of the relationship named
 ${command.relationships}Relationship, specified using the minimum_cardinality and maximum_cardinality attributes.
 Ensure the new cardinalities enhance clarity and are coherent to the association semantics.
 Use nonnegative integer bounds with minimum_cardinality <= maximum_cardinality. Equal bounds such as 1..1 are valid.
-Return ONLY the yaml code chunk containing the updated class named ${command.relationships}Relationship.
-
-${command.fullSchema}`;
+Return ONLY the yaml code chunk containing the updated class named ${command.relationships}Relationship.`;
   }
 };

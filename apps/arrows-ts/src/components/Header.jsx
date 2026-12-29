@@ -3,6 +3,8 @@ import { Icon, Menu, Button, ButtonGroup, Dropdown, Modal, Checkbox, Radio } fro
 import { DiagramNameEditor } from './DiagramNameEditor';
 import arrows_logo from '../images/arrows_logo.svg';
 import { defaultCallbackFactory } from './GptModal';
+import { groupByName } from '../utils/recentSchemas';
+import { ServerLoad } from './ServerLoad';
 import { sanitizeInternalGraph } from '../utils/sanitizeGraph';
 import { fromGraph, SpiresType, toYaml } from '@neo4j-arrows/linkml';
 import yaml from 'js-yaml';
@@ -875,7 +877,6 @@ class Header extends PureComponent {
       graph,
       ontologies,
       separation,
-      clearGraph,
       importNodesAndRelationships,
       setDiagramName,
     } = this.props;
@@ -896,7 +897,8 @@ class Header extends PureComponent {
     const sanitizedRecent = (this.props.recentStorage || []).filter(
       (entry) => entry && typeof entry.diagramName === 'string'
     );
-    const recentlyAccessFiles = sanitizedRecent
+    const recentlyAccessFiles = groupByName(sanitizedRecent)
+      .map(([latest]) => latest)
       .slice(1, 11)
       .map((entry, i) => (
         <div
@@ -1006,7 +1008,8 @@ class Header extends PureComponent {
                         ontologies,
                         graph,
                         separation,
-                        clearGraph,
+                        // A generated schema is another one: the current schema stays in the storage.
+                        () => this.props.onNewDiagram('LOCAL_STORAGE'),
                         importNodesAndRelationships,
                         setDiagramName,
                         graph.nodes,
@@ -1109,6 +1112,9 @@ class Header extends PureComponent {
             );
           })()}
         </Menu.Item>
+        {isAuthenticated && import.meta.env.VITE_OPENAI_ENABLED && userData?.username && (
+          <Menu.Item className="server-load"><ServerLoad username={userData.username} /></Menu.Item>
+        )}
         <Menu.Menu position={'right'}>
           <Menu.Item>
           {this.props.isAuthenticated ? (

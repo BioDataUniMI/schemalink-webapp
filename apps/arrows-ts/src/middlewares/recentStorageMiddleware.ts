@@ -11,7 +11,7 @@ export const recentStorageMiddleware =
     const newState = store.getState();
     const newStorage = newState.storage;
 
-    if (oldStorage !== newStorage && newStorage.status === 'READY') {
+    if ((oldStorage !== newStorage || action.type === 'RENAME_DIAGRAM') && newStorage.status === 'READY') {
       store.dispatch(
         updateRecentStorage(
           newStorage.mode,

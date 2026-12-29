@@ -1,7 +1,7 @@
 import { Graph, Point, RelationshipType, getStyleSelector } from '@neo4j-arrows/model';
 import { ImageInfo } from '@neo4j-arrows/graphics';
 import { getVisualGraph } from '../selectors';
-import { LayoutEdge, LayoutNode, LayoutQuality, arrange, assess } from './autoLayout';
+import { LayoutEdge, LayoutNode, LayoutQuality, Positions, arrange, assess } from './autoLayout';
 
 export interface Rearrangement {
   before: Graph;
@@ -51,10 +51,22 @@ const measure = (graph: Graph, cachedImages: Record<string, ImageInfo>) => {
   return { nodes, edges: [...edges.values()] };
 };
 
-/** A tidier version of the diagram, or null when it is already well arranged. */
-export const rearrange = (graph: Graph, cachedImages: Record<string, ImageInfo>): Rearrangement | null => {
+const positionsOf = (graph: Graph): Positions =>
+  new Map(graph.nodes.map(({ id, position: { x, y } }) => [id, { x, y }]));
+
+/**
+ * A tidier version of the diagram, or null when it is already well arranged.
+ *
+ * With `earlier` proposals, even an empty list, an alternative that looks
+ * different from them and from the current diagram.
+ */
+export const rearrange = (
+  graph: Graph,
+  cachedImages: Record<string, ImageInfo>,
+  earlier?: Rearrangement[]
+): Rearrangement | null => {
   const { nodes, edges } = measure(graph, cachedImages);
-  const positions = arrange(nodes, edges);
+  const positions = arrange(nodes, edges, earlier && [graph, ...earlier.map(({ after }) => after)].map(positionsOf));
   if (!positions) return null;
   return {
     before: graph,

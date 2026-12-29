@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Button, Modal } from 'semantic-ui-react';
 import { ImageInfo } from '@neo4j-arrows/graphics';
 import { Rearrangement } from '../utils/rearrange';
@@ -14,18 +14,33 @@ const MEASURES = [
 interface Props {
   // Null when the diagram cannot be improved
   rearrangement: Rearrangement | null;
+  // Another arrangement, different from the earlier ones
+  onRetry: (earlier: Rearrangement[]) => Rearrangement | null;
   cachedImages: Record<string, ImageInfo>;
   onApply: (rearrangement: Rearrangement) => void;
   onClose: () => void;
 }
 
-export const RearrangeModal = ({ rearrangement, cachedImages, onApply, onClose }: Props) => {
+export const RearrangeModal = ({ rearrangement: first, onRetry, cachedImages, onApply, onClose }: Props) => {
+  const [proposals, setProposals] = useState(first ? [first] : []);
+  const [current, setCurrent] = useState(0);
+  const rearrangement = proposals[current];
+  const retry = () => {
+    const next = onRetry(proposals);
+    if (!next) return;
+    setProposals([...proposals, next]);
+    setCurrent(proposals.length);
+  };
+
   if (!rearrangement) {
     return (
       <Modal open size="tiny" onClose={onClose}>
-        <Modal.Header>Rearrange diagram</Modal.Header>
-        <Modal.Content>The diagram is already well arranged.</Modal.Content>
-        <Modal.Actions><Button content="Close" onClick={onClose} /></Modal.Actions>
+        <Modal.Header>Rearrange schema</Modal.Header>
+        <Modal.Content>The schema is already well arranged.</Modal.Content>
+        <Modal.Actions>
+          <Button icon="refresh" content="Try a different arrangement" onClick={retry} />
+          <Button content="Close" onClick={onClose} />
+        </Modal.Actions>
       </Modal>
     );
   }
@@ -33,7 +48,7 @@ export const RearrangeModal = ({ rearrangement, cachedImages, onApply, onClose }
   const measures = MEASURES.filter(([key]) => quality.before[key] || quality.after[key]);
   return (
     <Modal open size="large" closeOnDimmerClick={false} onClose={onClose}>
-      <Modal.Header>Rearrange diagram</Modal.Header>
+      <Modal.Header>Rearrange schema</Modal.Header>
       <Modal.Content scrolling>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 16, marginBottom: 16 }}>
           <Diagram title="Before" graph={before} cachedImages={cachedImages} />
@@ -65,6 +80,18 @@ export const RearrangeModal = ({ rearrangement, cachedImages, onApply, onClose }
       </Modal.Content>
       <Modal.Actions style={{ display: 'flex', justifyContent: 'space-between' }}>
         <Button content="Discard" onClick={onClose} />
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {proposals.length > 1 && (
+            <>
+              <Button basic icon="chevron left" aria-label="Previous arrangement"
+                disabled={current === 0} onClick={() => setCurrent(current - 1)} />
+              <span role="status">{current + 1} of {proposals.length}</span>
+              <Button basic icon="chevron right" aria-label="Next arrangement"
+                disabled={current === proposals.length - 1} onClick={() => setCurrent(current + 1)} />
+            </>
+          )}
+          <Button icon="refresh" content="Try another" title="Propose a different arrangement" onClick={retry} />
+        </div>
         <Button positive icon="checkmark" labelPosition="right" content="Apply" onClick={() => {
           onApply(rearrangement);
           onClose();

@@ -1,13 +1,17 @@
 import { Dispatch } from 'redux';
-import { getPresentGraph } from '../selectors';
+import { entityPosition, getPresentGraph, getVisualGraph } from '../selectors';
 import {
+  computeCanvasSize,
   Entity,
   Node,
+  Point,
   nodeSelected,
   selectedNodeIds,
 } from '@neo4j-arrows/model';
 import { ArrowsState } from '../reducers';
 import { KeyBinding } from '../interactions/Keybindings';
+import type { EntityTarget } from '../utils/schemaChecks';
+import { adjustViewport } from './viewTransformation';
 
 type Direction = 'LEFT' | 'RIGHT' | 'UP' | 'DOWN';
 
@@ -65,6 +69,23 @@ export const selectAll = () => {
         'replace'
       )
     );
+  };
+};
+
+/** Select a class or relationship and bring it to the centre of the canvas, right of what covers it. */
+export const focusEntity = ({ kind, id }: EntityTarget, covered = 0) => {
+  return function (dispatch: Dispatch, getState: () => ArrowsState) {
+    const position = entityPosition(getVisualGraph(getState()), { kind, id });
+    if (!position) return;
+    dispatch(toggleSelection([{ id, entityType: kind === 'class' ? 'node' : 'relationship' }], 'replace'));
+    // Selecting can open the inspector, which makes the canvas narrower.
+    const { applicationLayout, viewTransformation } = getState();
+    const { width, height } = computeCanvasSize(applicationLayout);
+    // Keep the zoom, unless names would be too small to read.
+    const scale = Math.max(viewTransformation.scale, 0.6);
+    const centre = new Point((covered + width) / 2, height / 2);
+    const { dx, dy } = centre.vectorFrom(position.scale(scale));
+    dispatch(adjustViewport(scale, dx, dy));
   };
 };
 

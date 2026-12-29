@@ -48,6 +48,48 @@ describe('arrange', () => {
     expect(arrange(current, edges)).toBeNull();
   });
 
+  it('proposes arrangements that differ from the earlier ones', () => {
+    const nodes = ['a', 'b', 'c', 'd', 'e'].map((id, i) => node(id, i * 40, 0));
+    const edges = [edge('a', 'b'), edge('b', 'c'), edge('c', 'd'), edge('d', 'a'), edge('a', 'e')];
+    const earlier = [new Map(nodes.map(({ id, x, y }) => [id, { x, y }]))];
+    for (let i = 0; i < 6; i++) {
+      const positions = arrange(nodes, edges, earlier);
+      if (!positions) throw new Error('No alternative');
+      earlier.forEach((other) => {
+        const moves = nodes.map(({ id }) => {
+          const [p, q] = [positions.get(id), other.get(id)] as { x: number; y: number }[];
+          return Math.hypot(p.x - q.x, p.y - q.y);
+        });
+        expect(moves.reduce((sum, move) => sum + move) / nodes.length).toBeGreaterThan(80);
+      });
+      expect(assess(nodes.map((n) => ({ ...n, ...positions.get(n.id) })), edges)).toMatchObject(none);
+      earlier.push(positions);
+    }
+  });
+
+  it('keeps separate groups close together', () => {
+    const nodes = [...'abcdpqr'].map((id, i) => ({ ...node(id, (i % 5) * 200, i > 4 ? 200 : 0), halfWidth: 220, halfHeight: 90 }));
+    const edges = [edge('a', 'b'), edge('b', 'c'), edge('c', 'd'), edge('d', 'a'), edge('p', 'q'), edge('q', 'r')];
+    const earlier = [new Map(nodes.map(({ id, x, y }) => [id, { x, y }]))];
+    for (let i = 0; i < 5; i++) {
+      const positions = arrange(nodes, edges, earlier);
+      if (!positions) throw new Error('No alternative');
+      const placed = nodes.map((n) => ({ ...n, ...positions.get(n.id) }));
+      const gaps = placed.slice(0, 4).flatMap((a) => placed.slice(4).map((b) =>
+        Math.max(Math.abs(a.x - b.x) - 440, Math.abs(a.y - b.y) - 180)));
+      expect(Math.min(...gaps)).toBeLessThan(200);
+      expect(assess(placed, edges)).toMatchObject(none);
+      earlier.push(positions);
+    }
+  });
+
+  it('has an alternative for the smallest diagram', () => {
+    const nodes = [node('a', 0, 0), node('b', 300, 0)];
+    const edges = [edge('a', 'b')];
+    const positions = arrange(nodes, edges, [new Map(nodes.map(({ id, x, y }) => [id, { x, y }]))]);
+    expect(positions).not.toBeNull();
+  });
+
   it('handles classes without relationships, classes in one place and tiny diagrams', () => {
     expect(arrange([], [])).toBeNull();
     expect(arrange([node('a', 0, 0)], [])).toBeNull();

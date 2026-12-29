@@ -18,6 +18,7 @@ import { GeneralToolbox } from './GeneralToolbox';
 import GeneralStyling from './GeneralStyling';
 import ThemeCards from './ThemeCards';
 import { renderCounters } from './EntityCounters';
+import { SchemaTextCheck } from './SchemaMonitor';
 import { ImageInfo } from '@neo4j-arrows/graphics';
 import { Entity, Graph, License, SchemaProperties } from '@neo4j-arrows/model';
 
@@ -98,7 +99,7 @@ export default class GeneralInspector extends Component<
               null
             )}
           </Form.Field>
-          <GeneralToolbox onPlusNodeClick={this.props.onPlusNodeClick} />
+          <GeneralToolbox onPlusNodeClick={this.props.onPlusNodeClick} empty={!graph.nodes.length} />
           <Form.Field key="_description">
             <label style={{ margin: 0, fontWeight: 'bold', fontSize: '14px' }}>
               Description
@@ -111,6 +112,7 @@ export default class GeneralInspector extends Component<
                 })
               }
             />
+            <SchemaTextCheck part="description" />
           </Form.Field>
           <Form.Field key="_ner_guidelines">
             <label style={{ margin: 0, fontWeight: 'bold', fontSize: '14px' }}>
@@ -125,6 +127,7 @@ export default class GeneralInspector extends Component<
                 })
               }
             />
+            <SchemaTextCheck part="entity_guidelines" />
           </Form.Field>
           <Form.Field key="_re_guidelines">
             <label style={{ margin: 0, fontWeight: 'bold', fontSize: '14px' }}>
@@ -139,6 +142,7 @@ export default class GeneralInspector extends Component<
                 })
               }
             />
+            <SchemaTextCheck part="relation_guidelines" />
           </Form.Field>
           <Form.Field key="_license">
             <label style={{ margin: 0, fontWeight: 'bold', fontSize: '14px' }}>

@@ -1,21 +1,24 @@
 import { ActionCreators as UndoActionCreators } from 'redux-undo';
+import { getPresentGraph } from '../selectors';
 
+/** Start another schema. The current one stays in the storage, unless it is empty: then its file is used again. */
 export function newLocalStorageDiagram() {
-  return function (dispatch) {
+  return function (dispatch, getState) {
+    const state = getState();
+    const { nodes, relationships } = getPresentGraph(state);
     dispatch({
       type: 'NEW_LOCAL_STORAGE_DIAGRAM',
+      fileId: nodes.length + relationships.length ? undefined : state.storage.fileId,
     });
     dispatch(UndoActionCreators.clearHistory());
   };
 }
 
-export function clearGraph() {
-  return function (dispatch) {
-    dispatch({
-      type: 'NEW_LOCAL_STORAGE_DIAGRAM',
-    });
-  };
-}
+/**
+ * Empty the diagram before its new version is imported, in the same file: a new one would leave a copy at each change.
+ * It has no category, so the storage does not save the empty diagram and a single undo restores the previous version.
+ */
+export const clearGraph = () => ({ type: 'CLEAR_GRAPH' });
 
 export const saveAsNewDiagram = (newDiagramName) => (dispatch, getState) => {
   const state = getState();

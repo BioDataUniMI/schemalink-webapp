@@ -125,6 +125,16 @@ export const hideGptExplanationModal = () => {
   };
 };
 
+/** Open the report of the problems of the schema, or of one class or relationship. */
+export const showSchemaCheck = (target: CheckTarget) => ({
+  type: 'SHOW_SCHEMA_CHECK',
+  target,
+});
+
+export const hideSchemaCheck = () => ({
+  type: 'HIDE_SCHEMA_CHECK',
+});
+
 export const showContextMenu = (canvasPosition: Point, target: CheckTarget) => ({
   target,
   type: 'SHOW_CONTEXT_MENU',

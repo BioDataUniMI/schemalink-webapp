@@ -25,6 +25,7 @@ import {
 } from '@neo4j-arrows/model';
 import {
   hideContextMenu,
+  showSchemaCheck,
   showGptExplanationModal,
   showGptModal,
 } from '../actions/applicationDialogs';
@@ -42,8 +43,8 @@ import { nodeSeparation } from '../actions/import';
 import { Callback, ImportGraph, defaultCallbackFactory, getReadableRelationshipNames } from './GptModal';
 import { renameDiagram } from '../actions/diagramName';
 
-import { inspectSchema, CheckTarget } from '../utils/schemaChecks';
-import { SchemaCheckModal } from './SchemaCheckModal';
+import { CheckTarget, ancestorsWithSameOntologies } from '../utils/schemaChecks';
+import { QuestionsModal } from './QuestionsModal';
 import { Rearrangement, rearrange } from '../utils/rearrange';
 import { RearrangeModal } from './RearrangeModal';
 import { ImageInfo } from '@neo4j-arrows/graphics';
@@ -53,6 +54,7 @@ enum Method {
   ANNOTATE = 'Annotate',
   EXPLAIN = 'Explain',
   FIX = 'Fix',
+  MERGE = 'Merge',
   REIFY = 'Reify',
 }
 
@@ -96,6 +98,7 @@ interface ContextMenuProps {
   nodes: Node[];
   relationships: Relationship[];
   onClose: () => void;
+  openSchemaCheck: (target: CheckTarget) => void;
   ontologies: Ontology[];
   onSaveOntology: (selection: EntitySelection, ontologies: Ontology[]) => void;
   openGtpExplanationModal: (explanation: string) => void;
@@ -120,6 +123,7 @@ const ContextMenu = ({
   graph,
   importNodesAndRelationships,
   onClose,
+  openSchemaCheck,
   ontologies,
   onSaveOntology,
   open,
@@ -135,7 +139,8 @@ const ContextMenu = ({
   y,
   setDiagramName,
 }: ContextMenuProps) => {
-  const [report, setReport] = useState<ReturnType<typeof inspectSchema> | null>(null);
+  const [askingQuestions, setAskingQuestions] = useState(false);
+  const [questions, setQuestions] = useState('');
   const [rearrangement, setRearrangement] = useState<Rearrangement | null>();
   const [permissions, setPermissions] = useState<Record<string, { allowed: boolean; reason?: string }>>({});
 
@@ -153,6 +158,8 @@ const ContextMenu = ({
           FixClassName: {allowed: false, reason: "You must register to request intelligent operations."},
           FixClassOntology: {allowed: false, reason: "You must register to request intelligent operations."},
           FixRelationshipCardinality: {allowed: false, reason: "You must register to request intelligent operations."},
+          ...Object.fromEntries(["AnnotateSchemaDescription", "CheckQuestions", "MergeEquivalentClasses", "SpecializeClassOntology"].map((operation) =>
+            [operation, {allowed: false, reason: "You must register to request intelligent operations."}])),
           OpenGPTDialog: {allowed: false, reason: "You must register to request intelligent operations."},
           ReifyClass: {allowed: false, reason: "You must register to request intelligent operations."},
           SuggestRelationships: {allowed: false, reason: "You must register to request intelligent operations."},
@@ -167,6 +174,7 @@ const ContextMenu = ({
       const commands = new Set<string>();
       Object.values(selectionToActions).forEach((methods) => {
         commands.add("OpenGPTDialog");
+        commands.add("CheckQuestions");
         Object.values(methods || {}).forEach((actions) => {
           actions?.forEach(({ commandKind }) => {
             if (typeof commandKind !== 'undefined') commands.add(CommandKind[commandKind]);
@@ -241,9 +249,12 @@ const ContextMenu = ({
       diagramName
     );
 
+  // The API looks for the selection by the names of the exported schema.
+  const classNodes = nodes.map((node) => ({ ...node, caption: toClassName(node.caption) }));
+
   const explanationCallback = (kind: CommandKind): Callback => (text: string) => {
     const linkML = fromGraph(diagramName, graph, SpiresType.LINKML);
-    return generate(text, import.meta.env.VITE_OPENAI_ASK_ENDPOINT, CommandKind[kind], nodes, relationships.map(toRelationshipClassName), toYaml(linkML)).then(
+    return generate(text, import.meta.env.VITE_OPENAI_ASK_ENDPOINT, CommandKind[kind], classNodes, relationships.map(toRelationshipClassName), toYaml(linkML)).then(
       (explanation) => {
         openGtpExplanationModal(explanation);
       }
@@ -256,7 +267,7 @@ const ContextMenu = ({
     ontologies: Ontology[]
   ): Callback => (text: string) => {
     const linkML = fromGraph(diagramName, graph, SpiresType.LINKML);
-    return generate(text, import.meta.env.VITE_OPENAI_ASK_ENDPOINT, CommandKind[kind], nodes, relationships.map(toRelationshipClassName), toYaml(linkML)).then(
+    return generate(text, import.meta.env.VITE_OPENAI_ASK_ENDPOINT, CommandKind[kind], classNodes, relationships.map(toRelationshipClassName), toYaml(linkML)).then(
       (returnedOntologies) => {
         const ids = returnedOntologies.split(',').map((id) => id.trim());
         onSaveOntology(
@@ -280,6 +291,12 @@ const ContextMenu = ({
       label: 'Superclass from shared attributes',
     },
   ];
+
+  const mergeClasses: ActionKind = {
+    action: Action.CLASS,
+    commandKind: CommandKind.MergeEquivalentClasses,
+    label: 'equivalent classes',
+  };
 
   const extractionGuidelines = (commandKind: CommandKind): ActionKind => ({
     action: Action.GUIDELINES,
@@ -379,6 +396,13 @@ const ContextMenu = ({
           //callback: ontologiesCallbackFactory(CommandKind.FixClassOntology, selection, ontologies),
           label: 'Class ontologies',
         },
+        ...(nodes.length === 1 && ancestorsWithSameOntologies(nodes[0], graph).length
+          ? [{
+              action: Action.ONTOLOGY,
+              commandKind: CommandKind.SpecializeClassOntology,
+              label: 'Ontologies shared with ancestors',
+            }]
+          : []),
       ],
       [Method.EXPLAIN]: [
         {
@@ -447,6 +471,7 @@ const ContextMenu = ({
           label: 'Relationships cardinalities',
         },
       ],
+      [Method.MERGE]: nodes.length > 1 ? [mergeClasses] : [],
       [Method.EXPLAIN]: [
         {
           commandKind: CommandKind.ExplainEntities,
@@ -508,6 +533,7 @@ const ContextMenu = ({
           label: 'Classes and relationships ontologies',
         },
       ],
+      [Method.MERGE]: nodes.length > 1 ? [mergeClasses] : [],
       [Method.EXPLAIN]: [
         {
           commandKind: CommandKind.ExplainEntities,
@@ -594,9 +620,14 @@ const ContextMenu = ({
         ...classComparisons,
         extractionGuidelines(CommandKind.GenerateSubschemaGuidelines),
       ],
+      [Method.MERGE]: nodes.length > 1 ? [mergeClasses] : [],
     },
     [Selection.NONE]: {
-      [Method.ADD]: [extractionGuidelines(CommandKind.GenerateSchemaGuidelines)],
+      [Method.ADD]: [
+        { action: Action.DESCRIPTION, label: 'Schema description', commandKind: CommandKind.AnnotateSchemaDescription },
+        extractionGuidelines(CommandKind.GenerateSchemaGuidelines),
+      ],
+      [Method.MERGE]: graph.nodes.length > 1 ? [mergeClasses] : [],
     },
   };
 
@@ -622,14 +653,24 @@ const ContextMenu = ({
     menu.style.transform = `translate(${dx}px, ${dy}px)`;
   }, [open, x, y, selectionType]);
 
-  if (report) {
-    return <SchemaCheckModal report={report} username={userData?.username} onClose={() => setReport(null)} />;
+  if (askingQuestions) {
+    return (
+      <QuestionsModal
+        graph={graph}
+        diagramName={diagramName}
+        username={userData?.username}
+        text={questions}
+        onTextChange={setQuestions}
+        onClose={() => setAskingQuestions(false)}
+      />
+    );
   }
 
   if (rearrangement !== undefined) {
     return (
       <RearrangeModal
         rearrangement={rearrangement}
+        onRetry={(earlier) => rearrange(graph, cachedImages, earlier)}
         cachedImages={cachedImages}
         onApply={({ after }) => repositionNodes(after.nodes)}
         onClose={() => setRearrangement(undefined)}
@@ -669,12 +710,10 @@ const ContextMenu = ({
                         title={isAllowed ? '' : reason || 'You do not have permission to request intelligent operations.'}
                         onClick={() => {
                         if (isAllowed) {
-                            const linkML = fromGraph(diagramName, graph, SpiresType.LINKML);
                             const startingPrompt = computePrompt({
                               kind: commandKind,
                               nodes: nodes.map(({ caption }) => toClassName(caption)),
                               relationships: relationships.map(toRelationshipClassName),
-                              fullSchema: toYaml(linkML),
                             } as any);
                             console.log("Opening GPT modal with operationName:", CommandKind[commandKind]);
                             openGtpModal(callback ?? defaultCallback(commandKind), startingPrompt, CommandKind[commandKind]);
@@ -700,12 +739,10 @@ const ContextMenu = ({
                 onClick={() => {
                   const permission = permissions[CommandKind[actions[0].commandKind]];
                   if (permission?.allowed) {
-                    const linkML = fromGraph(diagramName, graph, SpiresType.LINKML);
                     const startingPrompt = computePrompt({
                       kind: actions[0].commandKind,
                       nodes: nodes.map(({ caption }) => toClassName(caption)),
                       relationships: relationships.map(toRelationshipClassName),
-                      fullSchema: toYaml(linkML),
                     } as any);
                     console.log("Opening GPT modal with operationName:", CommandKind[actions[0].commandKind]);
                     openGtpModal(actions[0].callback ?? defaultCallback(actions[0].commandKind), startingPrompt, CommandKind[actions[0].commandKind]);
@@ -719,13 +756,28 @@ const ContextMenu = ({
           content="Detect inconsistencies"
           title={target.kind === 'schema' ? 'Check the entire schema' : 'Check only this ' + target.kind}
           onClick={() => {
-            setReport(inspectSchema(graph, target));
+            openSchemaCheck(target);
             onClose();
           }}
         />
+        {target.kind === 'schema' && (
+          <MenuItem
+            content="Check with questions"
+            style={{ color: permissions["CheckQuestions"]?.allowed ? 'inherit' : 'gray' }}
+            title={permissions["CheckQuestions"]?.allowed
+              ? 'Find what the schema needs to answer your questions'
+              : permissions["CheckQuestions"]?.reason || 'You do not have permission to request intelligent operations.'}
+            onClick={() => {
+              if (permissions["CheckQuestions"]?.allowed) {
+                setAskingQuestions(true);
+                onClose();
+              }
+            }}
+          />
+        )}
         {target.kind === 'schema' && graph.nodes.length > 1 && (
           <MenuItem
-            content="Rearrange diagram"
+            content="Rearrange schema"
             title="Move the classes so that they and their relationships are easier to read"
             onClick={() => {
               setRearrangement(rearrange(graph, cachedImages));
@@ -792,6 +844,9 @@ const mapDispatchToProps = (dispatch: Dispatch) => {
     onClose: () => {
       dispatch(hideContextMenu());
     },
+    openSchemaCheck: (target: CheckTarget) => {
+      dispatch(showSchemaCheck(target));
+    },
     openGtpModal: (
       callback: Callback,
       startingPrompt?: string,
@@ -806,7 +861,7 @@ const mapDispatchToProps = (dispatch: Dispatch) => {
       dispatch(importNodesAndRelationships(...args) as any);
     },
     clearGraph: () => {
-      clearGraph()(dispatch);
+      dispatch(clearGraph());
     },
     onSaveOntology: (selection: EntitySelection, ontologies: Ontology[]) =>
       onSaveOntology(selection, ontologies)(dispatch),

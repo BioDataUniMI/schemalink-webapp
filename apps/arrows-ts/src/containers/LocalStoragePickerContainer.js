@@ -2,6 +2,7 @@ import { connect } from 'react-redux';
 import { getFileFromLocalStorage, pickDiagramCancel } from '../actions/storage';
 import { deleteGraphFromLocalStorage } from '../actions/localStorage';
 import { removeFromRecentStorage } from '../actions/recentStorage';
+import { forgetSchema } from '../utils/schemaMemory';
 import LocalStoragePickerModal from '../components/LocalStoragePickerModal';
 
 const mapStateToProps = (state) => {
@@ -12,6 +13,10 @@ const mapStateToProps = (state) => {
   };
 };
 
+// What is remembered of a schema goes with it
+const forget = (fileId) => (dispatch, getState) =>
+  forgetSchema(getState().applicationDialogs.userData?.username, fileId);
+
 const mapDispatchToProps = (dispatch) => {
   return {
     onPick: (fileId) => {
@@ -20,11 +25,13 @@ const mapDispatchToProps = (dispatch) => {
     onDelete: (fileId) => {
       deleteGraphFromLocalStorage(fileId);
       dispatch(removeFromRecentStorage('LOCAL_STORAGE', fileId));
+      dispatch(forget(fileId));
     },
     onDeleteMany: (fileIds) => {
       fileIds.forEach((fileId) => {
         deleteGraphFromLocalStorage(fileId);
         dispatch(removeFromRecentStorage('LOCAL_STORAGE', fileId));
+        dispatch(forget(fileId));
       });
     },
     onCancel: () => {

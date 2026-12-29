@@ -135,6 +135,18 @@ export const getTransformationHandles = createSelector(
   }
 );
 
+/** Where a class or relationship is on the diagram. Undefined if it does not exist. */
+export const entityPosition = (
+  { nodes, relationshipBundles }: VisualGraph,
+  { kind, id }: { kind: 'class' | 'relationship'; id: string }
+): Point | undefined =>
+  kind === 'class'
+    ? nodes[id]?.position
+    : relationshipBundles
+        .flatMap(({ routedRelationships }) => routedRelationships)
+        .find((relationship) => relationship.id === id)
+        ?.arrow.midPoint();
+
 export interface NodePosition {
   nodeId: string;
   position: Point;

@@ -526,6 +526,13 @@ export const moveNodesEndDrag = (
   };
 };
 
+/** Replace the diagram in a single step that can be undone, for example to correct a problem. */
+export const replaceGraph = (graph: Graph): GraphAction => ({
+  category: 'GRAPH',
+  type: 'REPLACE_GRAPH',
+  graph,
+});
+
 /** Move the classes in a single step that can be undone, and show them all. */
 export const repositionNodes = (nodes: Node[]): GraphAction => ({
   category: 'GRAPH',

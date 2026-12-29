@@ -12,7 +12,7 @@ import {
   tryMoveHandle,
   tryMoveNode,
 } from './graph';
-import { hideContextMenu, showContextMenu } from './applicationDialogs';
+import { hideContextMenu, hideSchemaCheck, showContextMenu } from './applicationDialogs';
 import { adjustViewport } from './viewTransformation';
 import { activateRing, deactivateRing, tryDragRing } from './dragToCreate';
 import { selectItemsInMarquee, setMarquee } from './selectionMarquee';
@@ -198,6 +198,9 @@ export const mouseDown = (canvasPosition, multiSelectModifierKey) => {
       } else {
         if (!multiSelectModifierKey) {
           dispatch(clearSelection());
+        }
+        if (state.applicationDialogs.schemaCheck) {
+          dispatch(hideSchemaCheck());
         }
         dispatch(mouseDownOnCanvas(canvasPosition, graphPosition));
       }

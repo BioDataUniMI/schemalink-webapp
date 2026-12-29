@@ -23,7 +23,6 @@ import {
   newLocalStorageDiagram,
   openRecentFile,
   pickDiagram,
-  clearGraph,
 } from '../actions/storage';
 import { ActionCreators as UndoActionCreators } from 'redux-undo';
 import { nodeSeparation } from '../actions/import';
@@ -110,9 +109,6 @@ const mapDispatchToProps = (dispatch, ownProps) => {
     },
     importNodesAndRelationships: (graph, schemaProperties) => {
       dispatch(importNodesAndRelationships(graph, schemaProperties));
-    },
-    clearGraph: () => {
-      clearGraph()(dispatch);
     },
     setDiagramName: (name) => {
       dispatch(renameDiagram(name));

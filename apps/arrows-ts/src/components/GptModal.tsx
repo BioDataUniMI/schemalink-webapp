@@ -67,6 +67,19 @@ const restoreAttributes = (
     })
   );
 
+// These operations reason about ancestors. The LinkML export leaves out exclusive inheritance, so send it
+// as plain: toCanvasGraph restores the kind of the links that are still there.
+const NEEDS_ANCESTORS = [CommandKind.FixInconsistencies, CommandKind.MergeEquivalentClasses, CommandKind.SpecializeClassOntology];
+
+const withPlainInheritance = (graph: Graph): Graph => ({
+  ...graph,
+  relationships: graph.relationships.map((relationship) =>
+    relationship.relationshipType === RelationshipType.EXCLUSIVE_INHERITANCE
+      ? { ...relationship, relationshipType: RelationshipType.INHERITANCE }
+      : relationship
+  ),
+});
+
 // Resolves to a preview: the diagram changes only when its apply() is called.
 export const defaultCallbackFactory = (
   kind: CommandKind | 'Generate',
@@ -84,13 +97,16 @@ export const defaultCallbackFactory = (
   return (text) => {
     const linkML = fromGraph(diagramName, graph, SpiresType.LINKML);
     const original = toYaml(linkML);
+    const sent = kind !== 'Generate' && NEEDS_ANCESTORS.includes(kind)
+      ? toYaml(fromGraph(diagramName, withPlainInheritance(graph), SpiresType.LINKML))
+      : original;
     return generate(
       text,
       import.meta.env.VITE_OPENAI_GENERATE_ENDPOINT,
       kind === 'Generate' ? kind : CommandKind[kind],
       nodes.map(node => ({ ...node, caption: toClassName(node.caption) })),
       relationships.map(toRelationshipClassName),
-      original
+      sent
     ).then((returnedSchema) => {
       const parseGraph = (text: string) => {
         const schema = yaml.load(text) as LinkML;
@@ -325,7 +341,7 @@ export const GptModal = ({
         fontFamily: 'monospace',
         minHeight: 200,
       }}
-      placeholder={operationName === 'OpenGPTDialog'
+      placeholder={operationName && operationName !== 'Generate'
         ? 'Describe how to edit the current schema…'
         : 'Generate a LinkML schema that deals with…'}
       value={state.prompt || startingPrompt || ''}

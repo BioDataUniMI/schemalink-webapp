@@ -1,0 +1,142 @@
+import { describe, expect, it } from 'vitest';
+import { CommandKind, Graph, License, Node, Point, Relationship, RelationshipType, RequiredType } from '@neo4j-arrows/model';
+import { Verdicts, monitorFindings, schemaStatus, summarizeSchema } from './schemaMonitor';
+import { fingerprint } from './fingerprint';
+import { contentKey, toConcerns } from './schemaMeaning';
+
+const ontologies = [{ id: 'go', name: 'GO', description: '', namespace: '', annotator: '' }];
+const properties = { name: { description: '', range: 'string', requiredType: RequiredType.OPTIONAL } };
+const node = (id: string, caption: string, more: Partial<Node> = {}): Node => ({
+  id, caption, entityType: 'node', position: new Point(0, 0), style: {}, description: 'Something.', properties, ontologies, ...more,
+});
+const link = (id: string, fromId: string, toId: string, more: Partial<Relationship> = {}): Relationship => ({
+  id, fromId, toId, entityType: 'relationship', type: 'writes', properties: {}, style: {}, description: 'Something.',
+  relationshipType: RelationshipType.ASSOCIATION, ...more,
+});
+const inheritance = { relationshipType: RelationshipType.INHERITANCE, type: undefined as any };
+const graph = (): Graph => ({
+  nodes: [node('a', 'Author'), node('b', 'Book'), node('n', 'Novel', { properties: {} }), node('x', ' ')],
+  relationships: [link('r', 'a', 'b'), link('i', 'n', 'b', inheritance), link('u', 'a', 'b', { type: '' })],
+  style: {}, description: 'Books.', nerGuidelines: 'Ignore pronouns.', reGuidelines: 'Ignore negations.', license: License.CREATIVE_COMMONS_1_0,
+});
+const SCHEMA_KEYS = ['schema|description', 'schema|entity_guidelines', 'schema|relation_guidelines'];
+const verdictsFor = (g: Graph, problems: Record<string, object> = {}): Verdicts => {
+  const { classes, relationships, schema_texts } = summarizeSchema(g);
+  const names = classes.map(({ name }) => name).sort();
+  return new Map([
+    ...[...classes, ...relationships].map((entry): [string, any] => [contentKey(entry), problems[entry.id] ?? null]),
+    ...Object.entries(schema_texts).map(([id, text]): [string, any] => [fingerprint(JSON.stringify([id, text, names])), problems[id] ?? null]),
+  ]);
+};
+
+describe('Schema monitor', () => {
+  it('sends names and content, without unnamed entries', () => {
+    const { classes, relationships } = summarizeSchema(graph());
+    expect(classes.map(({ name, parents }) => [name, parents])).toEqual([['Author', []], ['Book', []], ['Novel', ['Book']]]);
+    expect(relationships).toEqual([expect.objectContaining({ id: 'r', subject: 'Author', predicate: 'writes', object: 'Book' })]);
+  });
+
+  it('is green only when nothing is missing, counting inherited attributes', () => {
+    const g = graph();
+    g.nodes.pop();
+    g.relationships.pop();
+    const { findings, pending } = monitorFindings(g, verdictsFor(g));
+    expect(findings).toEqual([]);
+    expect([...schemaStatus(g, findings, pending)]).toEqual([...SCHEMA_KEYS, 'class|a', 'class|b', 'class|n', 'relationship|r'].map(key => [key, 'good']));
+  });
+
+  it('proposes operations for what is missing and for the problems of the model', () => {
+    const g = graph();
+    g.nodes[0] = node('a', 'Author', { description: '', ontologies: [], properties: {} });
+    const { findings, pending } = monitorFindings(g, verdictsFor(g, {
+      b: { status: 'yellow', issue: 'unclear_name', reason: 'Too vague.', operation: 'FixClassName' },
+      r: { status: 'red', issue: 'wrong_direction', reason: '', operation: 'FixInconsistencies' },
+    }));
+    const kinds = (id: string) => findings.filter(({ entity }) => entity.kind !== 'schema' && entity.id === id).flatMap(({ operations }) => operations?.map(({ kind }) => kind));
+    expect(kinds('a')).toEqual([CommandKind.AnnotateClassDescription, CommandKind.AddAttributesToClass, CommandKind.AnnotateClassOntology]);
+    expect(kinds('b')).toEqual([CommandKind.FixClassName]);
+    expect(kinds('r')).toEqual([CommandKind.FixInconsistencies]);
+    expect(findings.find(({ entity }) => entity.kind !== 'schema' && entity.id === 'b')?.message).toBe('The name is not clear. Too vague.');
+    const status = schemaStatus(g, findings, pending);
+    expect([status.get('class|a'), status.get('class|b'), status.get('relationship|r')]).toEqual(['improve', 'improve', 'wrong']);
+  });
+
+  it('checks again only what changed, not what moved', () => {
+    const g = graph();
+    const verdicts = verdictsFor(g);
+    g.nodes[0] = { ...g.nodes[0], position: new Point(50, 50) };
+    expect(monitorFindings(g, verdicts).pending.size).toBe(0);
+    g.nodes[0] = { ...g.nodes[0], description: 'A person.' };
+    expect([...monitorFindings(g, verdicts).pending]).toEqual(['class|a']);
+  });
+
+  it('reports the texts about the schema that are missing or wrong', () => {
+    const g: Graph = { ...graph(), nerGuidelines: ' ', license: undefined };
+    const { findings, pending } = monitorFindings(g, verdictsFor(g, {
+      description: { status: 'red', issue: 'wrong_description', reason: 'Not about books.', operation: 'AnnotateSchemaDescription' },
+    }));
+    const schema = findings.filter(({ entity }) => entity.kind === 'schema');
+    expect(schema.map(({ severity, message, operations }) => [severity, message, operations?.[0].kind])).toEqual([
+      ['Error', 'The description does not match. Not about books.', CommandKind.AnnotateSchemaDescription],
+      ['Warning', 'No guidelines for entities.', CommandKind.GenerateSchemaGuidelines],
+      ['Note', expect.stringContaining('No license'), undefined],
+    ]);
+    expect(schemaStatus(g, findings, pending).get('schema|description')).toBe('wrong');
+  });
+
+  it('checks the texts again when the classes change, unless the user accepted them', () => {
+    const g = graph();
+    const verdicts = verdictsFor(g);
+    g.nodes[0] = node('a', 'Writer');
+    expect([...monitorFindings(g, verdicts).pending]).toContain('schema|description');
+    const accepted = new Set(Object.entries(summarizeSchema(g).schema_texts).map((text) => fingerprint(JSON.stringify(text))));
+    expect([...monitorFindings(g, verdicts, [], accepted).pending]).not.toContain('schema|description');
+  });
+
+  describe('comparison of meanings', () => {
+    const problem = (id: string, issue: string, related: string[] = [], more: object = {}) => ({
+      kind: 'class' as const, id, status: 'yellow' as const, issue, reason: 'Because.', related,
+      operation: 'FixInconsistencies', operations: ['FixInconsistencies', 'MergeEquivalentClasses'], ...more,
+    });
+    const found = (g: Graph, problems: any[], before = g) =>
+      monitorFindings(g, verdictsFor(g), toConcerns(problems, summarizeSchema(before))).findings.filter(({ monitorKey }) => monitorKey);
+
+    it('proposes every operation, on all the entries that a problem involves', () => {
+      const [finding] = found(graph(), [problem('a', 'missing_parent', ['b'])]);
+      expect(finding).toMatchObject({ severity: 'Warning', subject: 'Author', related: ['b'], message: 'An inheritance is missing. Because.' });
+      expect(finding.operations?.map(({ kind }) => kind)).toEqual([CommandKind.FixInconsistencies, CommandKind.MergeEquivalentClasses]);
+      expect(found(graph(), [problem('a', 'hidden_relationship', ['b'], { status: 'note' })])[0])
+        .toMatchObject({ severity: 'Note', forModel: false });
+    });
+
+    it('follows the entries when their ids change, and forgets those that changed or disappeared', () => {
+      const problems = [problem('a', 'missing_parent', ['b'])];
+      const renumbered = graph();
+      renumbered.nodes = renumbered.nodes.map((item) => ({ ...item, id: `${item.id}1` }));
+      renumbered.relationships = renumbered.relationships.map((r) => ({ ...r, id: `${r.id}1`, fromId: `${r.fromId}1`, toId: `${r.toId}1` }));
+      expect(found(renumbered, problems, graph())[0]).toMatchObject({ entity: { id: 'a1' }, related: ['b1'] });
+      const [author, book] = [graph(), graph()];
+      author.nodes[0] = { ...author.nodes[0], examples: ['Calvino'] };
+      book.nodes[1] = { ...book.nodes[1], caption: 'Volume' };
+      expect(found(author, problems, graph())).toEqual([]);
+      expect(found(book, problems, graph())).toEqual([]);
+    });
+
+    it('reports a pair of equal classes once, and nothing that was ignored or already solved', () => {
+      const problems = [problem('a', 'same_meaning', ['b']), problem('b', 'same_meaning', ['a'])];
+      const [finding, ...others] = found(graph(), problems);
+      expect(others).toEqual([]);
+      const g = graph();
+      const ignored = new Set([finding.monitorKey as string]);
+      expect(monitorFindings(g, verdictsFor(g), toConcerns(problems, summarizeSchema(g)), ignored).findings.filter(({ monitorKey }) => monitorKey)).toEqual([]);
+      // Author and Book are already linked, Author and Novel are not
+      expect(found(g, [problem('a', 'missing_relationship', ['b']), problem('a', 'missing_relationship', ['n'])]))
+        .toMatchObject([{ related: ['n'] }]);
+    });
+  });
+
+  it('asks for nothing about an empty schema', () => {
+    const { findings } = monitorFindings({ nodes: [], relationships: [], style: {} }, new Map());
+    expect(findings).toEqual([]);
+  });
+});

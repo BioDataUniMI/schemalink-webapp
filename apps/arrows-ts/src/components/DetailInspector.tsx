@@ -47,8 +47,19 @@ import { renderCounters } from './EntityCounters';
 import PropertyTable from './PropertyTable';
 import StyleTable from './StyleTable';
 import { DetailToolbox } from './DetailToolbox';
+import { EntityCheck } from './SchemaMonitor';
 import { CaptionInspector } from './CaptionInspector';
 import { OntologyState } from '../reducers/ontologies';
+import {
+  Field,
+  EXCLUSIVE_INHERITANCE_MESSAGE,
+  ONTOLOGY_NAME_MESSAGE,
+  ancestorsWithSameOntologies,
+  isLoneExclusiveInheritance,
+  isNameOutsideOntologies,
+  ontologyRelationshipNames,
+  sharedOntologiesMessage,
+} from '../utils/schemaChecks';
 import { ImageInfo } from '@neo4j-arrows/graphics';
 import _ from 'lodash';
 import { ontologiesByIds, ontologiesByIdsWithOptions } from '@neo4j-arrows/ontology-search';
@@ -677,6 +688,15 @@ export default class DetailInspector extends Component<
     })();
 
     // Build class reference options from node captions, excluding current node when single selection
+    // What the checks say of the selected entry or, under a box, of that box
+    const check = (field?: Field) => entities.length === 1 && (
+      <EntityCheck
+        key={`check-${field ?? 'entry'}-${entities[0].id}`}
+        entity={{ kind: selectionIncludes.nodes ? 'class' : 'relationship', id: entities[0].id }}
+        field={field}
+      />
+    );
+
     const allCaptions = graph.nodes.map((node) => node.caption).filter(Boolean);
     const rangeOptions: string[] =
       selectedNodes.length === 1
@@ -834,7 +854,8 @@ export default class DetailInspector extends Component<
           value={value}
           onSaveCaption={(caption: string) => onSaveCaption(selection, caption)}
           onConvertCaptionsToPropertyValues={onConvertCaptionsToPropertyValues}
-        />
+        />,
+        check('name')
       );
 
       fields.push(
@@ -849,6 +870,7 @@ export default class DetailInspector extends Component<
                 : null
             }
           />
+          {check('description')}
         </Form.Field>
       );
 
@@ -1017,15 +1039,7 @@ export default class DetailInspector extends Component<
 
           let ontologyRestrictedOptions: string[] = [];
           if (selectedRelOntologyIds.length > 0) {
-            const storeOnt = ontologies.ontologies || [];
-            ontologyRestrictedOptions = Array.from(
-              new Set(
-                selectedRelOntologyIds.flatMap((id) => {
-                  const matching = storeOnt.find((s) => s.id === id);
-                  return (matching?.properties ?? []).filter((p: any): p is string => typeof p === 'string');
-                })
-              )
-            );
+            ontologyRestrictedOptions = ontologyRelationshipNames(selectedRelOntologyIds, ontologies.ontologies || []);
           }
 
           // Decide visible options: when user is actively searching use full filtered nameOptions,
@@ -1143,14 +1157,8 @@ const isDuplicateUnnamedAssociation = (relationship: Relationship) =>
   {/* Show ontology mismatch if ontologies selected but current type not in properties */}
   {(() => {
     const currentName = typeof commonType === 'string' && commonType ? String(commonType) : null;
-    if (selectedRelOntologyIds.length > 0 && currentName) {
-      if (!ontologyRestrictedOptions.map((s) => s.toLowerCase()).includes(currentName.toLowerCase())) {
-        return (
-          <Label pointing color="red">
-            The selected ontologies do not contain the current relationship name
-          </Label>
-        );
-      }
+    if (currentName && isNameOutsideOntologies(currentName, selectedRelOntologyIds, ontologies.ontologies || [])) {
+      return <Label pointing color="red">{ONTOLOGY_NAME_MESSAGE}</Label>;
     }
     return null;
   })()}
@@ -1166,6 +1174,7 @@ const isDuplicateUnnamedAssociation = (relationship: Relationship) =>
   )}
   {/* Show ontology mismatch if ontologies selected but current type not in properties */}
   {/* Note: current relationship name is included in Dropdown options so it remains visible */}
+  {check('name')}
 </Form.Field>
 
 
@@ -1243,6 +1252,7 @@ const isDuplicateUnnamedAssociation = (relationship: Relationship) =>
                   : null
               }
             />
+            {check('description')}
           </Form.Field>
         );
 
@@ -1529,7 +1539,8 @@ const isDuplicateUnnamedAssociation = (relationship: Relationship) =>
                 </>
               );
             })()}
-          </div>
+          </div>,
+          check('cardinality')
         );
 
         fields.push(
@@ -1597,23 +1608,14 @@ const isDuplicateUnnamedAssociation = (relationship: Relationship) =>
         )
       ) {
         const invalidExclusiveInheritance = relationships.some(
-          (relationship) => {
-            const siblingCount = graph.relationships.filter(
-              (r) =>
-                r.relationshipType ===
-                  RelationshipType.EXCLUSIVE_INHERITANCE &&
-                r.toId === relationship.toId
-            ).length;
-            return siblingCount < 2;
-          }
+          (relationship) => isLoneExclusiveInheritance(relationship, graph.relationships)
         );
 
         if (invalidExclusiveInheritance) {
           fields.push(
             <Form.Field key="_exclusive_inheritance_warning">
               <Label pointing color="red">
-                Exclusive inheritance requires at least two child
-                relationships pointing to the same parent
+                {EXCLUSIVE_INHERITANCE_MESSAGE}
               </Label>
             </Form.Field>
           );
@@ -1768,6 +1770,11 @@ const isDuplicateUnnamedAssociation = (relationship: Relationship) =>
         })),
       ];
 
+      const [entity] = entities;
+      const sharedOntologies = entities.length === 1 && !isRelationship(entity)
+        ? ancestorsWithSameOntologies(entity as Node, graph)
+        : [];
+
       fields.push(
         <Form.Field key="_ontology">
           <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '0.5em' }}>
@@ -1848,6 +1855,10 @@ const isDuplicateUnnamedAssociation = (relationship: Relationship) =>
             }}
             closeOnChange
           />
+          {sharedOntologies.length > 0 && (
+            <Label pointing color="orange">{sharedOntologiesMessage(sharedOntologies)}</Label>
+          )}
+          {check('ontologies')}
         </Form.Field>
       );
 
@@ -1922,6 +1933,7 @@ if (
         onSearchChange={(event, { searchQuery }) => this.searchExampleOptions(searchQuery ?? '')}
         onOpen={this.resetExampleSearch}
       />
+      {check('examples')}
     </Form.Field>
   );
 }
@@ -1959,6 +1971,7 @@ if (
             onSearchChange={(event, { searchQuery }) => this.searchExampleOptions(searchQuery ?? '')}
             onOpen={this.resetExampleSearch}
           />
+          {check('examples')}
         </Form.Field>
       );
     }}
@@ -2136,7 +2149,8 @@ if (
                   onSaveConstraints(selection, propertyKey, constraints)
               : undefined
           }
-        />
+        />,
+        check('attributes')
       );
 
       if (
@@ -2274,6 +2288,7 @@ if (
             onDuplicate={onDuplicate}
             onDelete={onDelete}
           />
+          <div style={{ clear: 'both' }}>{check()}</div>
           {fields}
         </Form>
       </Segment>

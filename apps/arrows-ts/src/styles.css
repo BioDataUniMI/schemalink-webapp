@@ -28,3 +28,19 @@ body {
 .ui.dropdown > .clear.dropdown.icon:hover {
   opacity: 1 !important;
 }
+
+/* The header has no room for everything on narrow windows: the buttons come first */
+@media (max-width: 1400px) {
+  .server-load-text {
+    display: none;
+  }
+  .ui.menu .item.server-load {
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+}
+@media (max-width: 1279px) {
+  .ui.menu .item.server-load {
+    display: none;
+  }
+}

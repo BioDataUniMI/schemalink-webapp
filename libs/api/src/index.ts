@@ -7,7 +7,7 @@ const useOpenModels = import.meta.env.VITE_GENERATION_PROVIDER !== 'openai';
 const providerUrl = (url: string): string => {
   if (!useOpenModels) return url;
   const endpoint = new URL(url, window.location.origin);
-  if (!/\/openai\/(ask|generate|pubmed-keywords)\/?$/.test(endpoint.pathname)) {
+  if (!/\/openai\/(ask|generate|pubmed-keywords|check-questions|monitor|review)\/?$/.test(endpoint.pathname)) {
     throw new Error('Unsupported generation endpoint');
   }
   endpoint.pathname = endpoint.pathname.replace('/openai/', '/open/');
@@ -35,6 +35,140 @@ export const suggestPubmedKeywords = async (
     throw new Error(data.error || `Request failed with status ${response.status}`);
   }
   return data.keywords;
+};
+
+export interface QuestionAnswer {
+  question: string;
+  covered: boolean;
+  // Classes and relationships of the schema
+  uses: string[];
+  missing: string;
+}
+
+/** Which of the questions a graph with this LinkML schema could answer. */
+export const checkQuestions = async (
+  questions: string[],
+  fullSchema: string,
+  url: string
+): Promise<QuestionAnswer[]> => {
+  const response = await fetch(providerUrl(url), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ questions, full_schema: fullSchema }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !Array.isArray(data.answers)) {
+    throw new Error(typeof data.error === 'string' ? data.error : `Request failed with status ${response.status}`);
+  }
+  return data.answers;
+};
+
+interface MonitoredEntry {
+  id: string;
+  description: string;
+  ontologies: string[];
+  attributes: { name: string; range: string; description: string }[];
+  // What each ontology is about, by identifier
+  ontology_names?: Record<string, string>;
+  examples?: string[];
+}
+
+export interface MonitoredClass extends MonitoredEntry {
+  name: string;
+  parents: string[];
+}
+
+export interface MonitoredRelationship extends MonitoredEntry {
+  subject: string;
+  predicate: string;
+  object: string;
+  cardinality?: string;
+}
+
+/** Texts about the schema as a whole. */
+export type SchemaPart = 'description' | 'entity_guidelines' | 'relation_guidelines';
+
+export interface MonitorSummary {
+  classes: MonitoredClass[];
+  relationships: MonitoredRelationship[];
+  schema_texts: Partial<Record<SchemaPart, string>>;
+}
+
+export interface MonitorProblem {
+  kind: 'class' | 'relationship' | 'schema';
+  // For the schema, a SchemaPart
+  id: string;
+  // A note is only a hint
+  status: 'yellow' | 'red' | 'note';
+  issue: string;
+  reason: string;
+  // Name of the intelligent operation that can solve it
+  operation: string;
+  // All of them, the best one first
+  operations?: string[];
+  // Ids of the other entries that it involves
+  related?: string[];
+}
+
+export interface CheckTargets {
+  classes: string[];
+  relationships: string[];
+  schema?: SchemaPart[];
+}
+
+const findProblems = async (
+  username: string,
+  summary: MonitorSummary,
+  { classes, relationships, schema = [] }: CheckTargets,
+  options: { meaning?: boolean },
+  url: string,
+  signal?: AbortSignal
+): Promise<MonitorProblem[]> => {
+  const response = await fetch(providerUrl(url), {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      username, ...summary, ...options, class_targets: classes, relationship_targets: relationships, schema_targets: schema,
+    }),
+    signal,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !Array.isArray(data.problems)) {
+    throw new Error(typeof data.error === 'string' ? data.error : `The check failed with status ${response.status}.`);
+  }
+  return data.problems;
+};
+
+/** The evident errors that a small model finds in these entries or, with meaning, how what they mean fits the rest of the schema. */
+export const monitorSchema = (
+  username: string, summary: MonitorSummary, targets: CheckTargets, meaning: boolean, url: string, signal: AbortSignal
+) => findProblems(username, summary, targets, { meaning }, url, signal);
+
+/** The concerns of the main model about what these entries mean. */
+export const reviewSchema = (username: string, summary: MonitorSummary, targets: CheckTargets, url: string) =>
+  findProblems(username, summary, targets, {}, url);
+
+export interface ServerLoad {
+  // idle: no model is in memory, so the first answer has to wait for it
+  state: 'free' | 'busy' | 'overloaded' | 'idle' | 'unavailable';
+  // From 0 to 100
+  load: number | null;
+  // How many times longer than usual an answer takes
+  slowdown: number | null;
+}
+
+/** How busy the server of the open models is. Undefined if the answers come from another provider. */
+export const serverLoad = async (username: string, url: string | undefined): Promise<ServerLoad | undefined> => {
+  if (!useOpenModels || !url) return undefined;
+  const response = await fetch(url, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username }),
+  });
+  if (!response.ok) throw new Error(`Request failed with status ${response.status}`);
+  return response.json();
 };
 
 export const generate = async (

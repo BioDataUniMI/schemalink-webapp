@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Graph, Node, Point, Relationship, RelationshipType, RequiredType } from '@neo4j-arrows/model';
-import { inspectSchema, reviewPrompt } from './schemaChecks';
+import { correctionPrompt, inspectSchema } from './schemaChecks';
 
 const node = (id: string, caption: string): Node => ({
   id, caption, entityType: 'node', position: new Point(0, 0), style: {},
@@ -29,18 +29,15 @@ describe('Detect inconsistencies', () => {
     expect(JSON.stringify(g)).toBe(before);
   });
 
-  it('limits class checks and the AI prompt to the clicked class', () => {
+  it('limits class checks to the clicked class', () => {
     const result = inspectSchema(graph(), selected);
     expect(result.findings.map(f => f.subject)).toEqual(['Author']);
-    expect(reviewPrompt(result)).not.toMatch(/Book|Unrelated|writes/);
   });
 
-  it('reports the clicked link only and sends endpoint names without class details', () => {
+  it('reports the clicked link only', () => {
     const result = inspectSchema(graph(), edge);
     expect(result.findings).toHaveLength(1);
     expect(result.findings[0].message).toContain('3..1');
-    expect(reviewPrompt(result)).toContain('Book');
-    expect(reviewPrompt(result)).not.toMatch(/Unrelated|Book details|Author details/);
   });
 
   it.each([1, 'N'] as const)('allows 1..%s', maximum => {
@@ -75,6 +72,134 @@ describe('Detect inconsistencies', () => {
     g.nodes.pop();
     g.relationships.push(link('s','a','b'));
     expect(inspectSchema(g, edge).findings.map(f => f.message).join(' ')).toMatch(/Missing endpoint.*Duplicate/);
+  });
+
+  it('reports exclusive inheritance without alternatives, on the link and on its classes', () => {
+    const g = graph();
+    const exclusive = { relationshipType: RelationshipType.EXCLUSIVE_INHERITANCE, type: undefined as any };
+    g.relationships = [{ ...link('r', 'a', 'b'), ...exclusive }];
+    const found = (target: Parameters<typeof inspectSchema>[1]) =>
+      inspectSchema(g, target).findings.filter(f => f.message.includes('at least two child'));
+    for (const target of [schema, edge, selected, { kind: 'class', id: 'b' } as const]) {
+      expect(found(target)).toEqual([expect.objectContaining({ severity: 'Error', subject: 'Author → inherits from → Book' })]);
+    }
+    expect(found({ kind: 'class', id: 'c' })).toEqual([]);
+    g.relationships.push({ ...link('s', 'c', 'b'), ...exclusive });
+    expect(found(schema)).toEqual([]);
+  });
+
+  it('compares names ignoring case, as the inspector does', () => {
+    const g = graph();
+    g.nodes[0].caption = 'MiRNA';
+    g.nodes[2].caption = 'Mirna';
+    g.relationships = [{ ...link('r', 'a', 'b'), type: 'hasPart' }, { ...link('s', 'a', 'b'), type: 'haspart' }];
+    const messages = inspectSchema(g, schema).findings.map(f => f.message).join(' ');
+    expect(messages).toContain('Multiple classes');
+    expect(messages).toContain('Duplicate relationship');
+  });
+
+  it('checks the ontologies once they are loaded', () => {
+    const g = graph();
+    const ontology = { id: 'ro', name: 'RO', description: '', namespace: '', annotator: '', properties: ['Part of'] };
+    g.relationships = [{ ...link('r', 'a', 'b'), ontologies: [ontology] }];
+    g.nodes[0].ontologies = [{ ...ontology, id: 'mine' }];
+    const messages = (ontologies: typeof ontology[]) =>
+      inspectSchema(g, schema, ontologies).findings.map(f => f.message).join(' ');
+    expect(messages([])).not.toMatch(/ontolog/i);
+    expect(messages([ontology])).toMatch(/"mine" is not among.*do not contain the current relationship name/);
+    g.relationships[0].type = 'part of';
+    expect(messages([ontology])).not.toContain('do not contain');
+  });
+
+  it('warns when a child class has the same ontology as its parent', () => {
+    const g = graph();
+    const ontology = (id: string) => ({ id, name: id, description: '', namespace: '', annotator: '' });
+    g.nodes[0].ontologies = [ontology('go'), ontology('so')];
+    g.nodes[1].ontologies = [ontology('go')];
+    g.relationships = [{ ...link('r', 'a', 'b'), relationshipType: RelationshipType.INHERITANCE }];
+    const found = (target: Parameters<typeof inspectSchema>[1]) =>
+      inspectSchema(g, target).findings.filter(f => f.message.includes('same ontology'));
+    for (const target of [schema, edge, selected, { kind: 'class', id: 'b' } as const]) {
+      expect(found(target)).toEqual([expect.objectContaining({ severity: 'Warning', subject: 'Author',
+        message: 'This class has the same ontology annotation as its ancestor class "Book" (go).' })]);
+    }
+    g.nodes[1].ontologies = [ontology('chebi')];
+    expect(found(schema)).toEqual([]);
+    g.nodes[1].ontologies = [ontology('go')];
+    g.relationships[0].relationshipType = RelationshipType.ASSOCIATION;
+    expect(found(schema)).toEqual([]);
+  });
+
+  it('compares ontologies with every ancestor, also through cycles', () => {
+    const g = graph();
+    const ontology = (id: string) => ({ id, name: id, description: '', namespace: '', annotator: '' });
+    const inherit = (id: string, from: string, to: string) =>
+      ({ ...link(id, from, to), relationshipType: RelationshipType.INHERITANCE });
+    const found = (target: Parameters<typeof inspectSchema>[1]) =>
+      inspectSchema(g, target).findings.filter(f => f.message.includes('same ontology')).map(f => [f.subject, f.message]);
+    const [a, b, c] = g.nodes;
+    b.caption = 'Middle';
+    c.caption = 'Top';
+    a.ontologies = [ontology('go')];
+    c.ontologies = [ontology('go')];
+    g.relationships = [inherit('r', 'a', 'b'), inherit('s', 'b', 'c')];
+    const grandparent = [['Author', 'This class has the same ontology annotation as its ancestor class "Top" (go).']];
+    expect(found(schema)).toEqual(grandparent);
+    expect(found({ kind: 'class', id: 'c' })).toEqual(grandparent);
+    expect(found({ kind: 'class', id: 'b' })).toEqual([]);
+    b.ontologies = [ontology('go')];
+    expect(found({ kind: 'class', id: 'a' })).toEqual([
+      ['Author', 'This class has the same ontology annotation as its ancestor classes "Middle" (go), "Top" (go).']]);
+    g.relationships.push(inherit('t', 'c', 'a'));
+    expect(found(schema)).toHaveLength(3);
+  });
+
+  it('offers corrections that solve each problem and change nothing else', () => {
+    const attribute = (more = {}) => ({ description: '', range: 'string', requiredType: RequiredType.REQUIRED, ...more });
+    const identifier = { requiredType: RequiredType.IDENTIFIER };
+    const ontologies = ['go', 'ro'].map(id =>
+      ({ id, name: id, description: '', namespace: '', annotator: '', properties: ['part of'] }));
+    const g = graph();
+    const [a, b, c] = g.nodes;
+    a.ontologies = [ontologies[0], { ...ontologies[0], id: 'mine' }];
+    a.properties = { 'full name': attribute(), full_name: attribute(), code: attribute({ ...identifier, collectionType: 'list' }), key: attribute(identifier) };
+    a.constraints = [{ on: 'gone', type: 'property_value', operator: '=', value: 1 }, { on: 'full_name', type: 'property_value', operator: '=', value: 1 }];
+    b.ontologies = [ontologies[0]];
+    c.caption = 'author';
+    g.nodes.push(node('d', 'Alone'));
+    g.relationships = [
+      { ...link('r', 'a', 'b'), relationshipType: RelationshipType.EXCLUSIVE_INHERITANCE },
+      { ...link('s', 'b', 'c'), source_minimum_cardinality: 3, source_maximum_cardinality: 1, ontologies: [ontologies[1]] },
+      link('t', 'b', 'c'), link('u', 'b', 'gone'),
+    ];
+    const before = JSON.stringify(g);
+    let current = g;
+    for (let step = 0; step < 40; step++) {
+      const { findings } = inspectSchema(current, schema, ontologies);
+      const finding = findings.find(({ fixes }) => fixes.length);
+      if (!finding) break;
+      const [fix] = finding.fixes;
+      const next = fix.apply(current);
+      const same = (item: typeof finding) => item.message === finding.message && item.entity.id === finding.entity.id;
+      expect(inspectSchema(next, schema, ontologies).findings.filter(same), finding.message).toEqual([]);
+      expect(fix.apply(next)).toEqual(next);
+      current = next;
+    }
+    expect(inspectSchema(current, schema, ontologies).findings).toEqual([]);
+    expect(JSON.stringify(g)).toBe(before);
+    expect(current.nodes.map(n => n.caption)).toEqual(['Author2', 'Book', 'author']);
+    expect(Object.keys(current.nodes[0].properties)).toEqual(['full name', 'full_name_2', 'code', 'key']);
+    expect(current.nodes[0].constraints).toEqual([{ on: 'full_name_2', type: 'property_value', operator: '=', value: 1 }]);
+  });
+
+  it('asks the model only for what it can correct', () => {
+    const g = graph();
+    g.relationships.push({ ...link('e', 'c', 'b'), relationshipType: RelationshipType.EXCLUSIVE_INHERITANCE });
+    const prompt = correctionPrompt(inspectSchema(g, schema));
+    expect(prompt).toContain('Author → writes → Book: Invalid source cardinality');
+    expect(prompt).not.toMatch(/Exclusive|identifier/);
+    g.relationships = [];
+    expect(correctionPrompt({ findings: [] })).toBe('');
   });
 
   it('handles an empty schema', () => {

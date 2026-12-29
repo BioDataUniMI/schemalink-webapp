@@ -39,6 +39,8 @@ export type ApplicationDialogsState = {
   showEnumRegexDialog: boolean;
   showOntologiesDialog: boolean;
   contextMenu: ContextMenuState;
+  // What the open report of problems is about
+  schemaCheck: CheckTarget | null;
   gptModal: GptModalState;
   gptExplanationModal: GptExplanationModalState;
 };
@@ -46,6 +48,10 @@ export type ApplicationDialogsState = {
 interface ShowContextMenuAction extends Action<'SHOW_CONTEXT_MENU'> {
   target: CheckTarget;
   canvasPosition: Point;
+}
+
+interface ShowSchemaCheckAction extends Action<'SHOW_SCHEMA_CHECK'> {
+  target: CheckTarget;
 }
 
 interface ShowGptModalAction extends Action<'SHOW_GPT_MODAL'> {
@@ -80,6 +86,7 @@ type ApplicationDialogsAction =
   | DeleteAccountSuccessAction
   | UpdateUserDataAction
   | ShowContextMenuAction
+  | ShowSchemaCheckAction
   | ShowGptModalAction
   | ShowGptExplanationModalAction
   | Action<
@@ -98,6 +105,7 @@ type ApplicationDialogsAction =
       | 'HIDE_GPT_MODAL'
       | 'HIDE_GPT_EXPLANATION_MODAL'
       | 'HIDE_CONTEXT_MENU'
+      | 'HIDE_SCHEMA_CHECK'
       | 'SHOW_SAVE_AS_DIALOG'
       | 'HIDE_SAVE_AS_DIALOG'
       | 'SHOW_IMPORT_DIALOG'
@@ -130,6 +138,7 @@ export default function applicationDialogs(
     gptModal: { open: false, startingPrompt: '' },
     gptExplanationModal: { open: false, explanation: '' },
     contextMenu: { open: false, x: 0, y: 0, target: { kind: 'schema' } },
+    schemaCheck: null,
     showHelpDialog: !retrieveHelpDismissed(),
   },
   action: ApplicationDialogsAction
@@ -266,6 +275,12 @@ export default function applicationDialogs(
           explanation: '',
         },
       };
+
+    case 'SHOW_SCHEMA_CHECK':
+      return { ...state, schemaCheck: action.target };
+
+    case 'HIDE_SCHEMA_CHECK':
+      return { ...state, schemaCheck: null };
 
     case 'SHOW_CONTEXT_MENU':
       return {

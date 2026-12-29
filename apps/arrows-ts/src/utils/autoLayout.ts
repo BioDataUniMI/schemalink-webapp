@@ -45,6 +45,9 @@ const GRID = 10;
 const GAP = 40;
 // Distance from the class centre to the end of a loop, in radii
 const LOOP_LENGTH = 4;
+// Positions to try when a separate group approaches the others
+const DIRECTIONS = 16;
+const APPROACH = 20;
 const NARROW_ANGLE = Math.PI / 7;
 const WEIGHTS = {
   overlap: 60,
@@ -308,6 +311,74 @@ const improve = (diagram: Diagram, random: () => number, steps: number, heat: nu
   }
 };
 
+/** Groups of classes that no relationship connects to the others. */
+const componentsOf = ({ nodes, incident, from, to }: Diagram) => {
+  const seen = new Set<number>();
+  return nodes.flatMap((_, first) => {
+    if (seen.has(first)) return [];
+    const component = [first];
+    seen.add(first);
+    // Grows while it is read
+    for (const n of component) {
+      incident[n].forEach((e) => [from[e], to[e]].forEach((m) => {
+        if (seen.has(m)) return;
+        seen.add(m);
+        component.push(m);
+      }));
+    }
+    return [component];
+  });
+};
+
+/**
+ * Brings separate groups close together. Moving one class at a time cannot do
+ * it: the first class to leave would stretch its relationships.
+ */
+const gather = (diagram: Diagram, random: () => number) => {
+  const components = componentsOf(diagram);
+  if (components.length < 2) return;
+  const { x, y } = diagram;
+  // Every group joins the ones placed before it, the largest first.
+  const [largest, ...others] = components.sort((a, b) => b.length - a.length);
+  const placed = [...largest];
+  const middle = (members: number[], values: Float64Array) =>
+    members.reduce((sum, n) => sum + values[n], 0) / members.length;
+  const move = (members: number[], dx: number, dy: number) => members.forEach((n) => {
+    x[n] += dx;
+    y[n] += dy;
+  });
+  const { unit } = centreOf(diagram);
+  const reachOf = (members: number[], cx: number, cy: number) =>
+    Math.max(...members.map((n) => Math.hypot(x[n] - cx, y[n] - cy)));
+
+  // Out of the way until their turn, where they cannot affect the cost
+  others.forEach((members, i) => move(members, (i + 1) * 1e6, 0));
+  others.forEach((members) => {
+    const centre = { x: middle(placed, x), y: middle(placed, y), unit };
+    const reach = reachOf(placed, centre.x, centre.y) + reachOf(members, middle(members, x), middle(members, y)) + unit;
+    let best = { cost: Infinity, x: 0, y: 0 };
+    const first = random() * 2 * Math.PI;
+    for (let direction = 0; direction < DIRECTIONS; direction++) {
+      const angle = first + (2 * Math.PI * direction) / DIRECTIONS;
+      // Inwards from outside, as far as it improves
+      let previous = Infinity;
+      for (let step = APPROACH; step >= 0; step--) {
+        const target = {
+          x: snap(centre.x + (reach * step * Math.cos(angle)) / APPROACH - middle(members, x)),
+          y: snap(centre.y + (reach * step * Math.sin(angle)) / APPROACH - middle(members, y)),
+        };
+        move(members, target.x, target.y);
+        const cost = diagram.costOf(members, centre);
+        if (cost < best.cost) best = { cost, x: x[members[0]], y: y[members[0]] };
+        if (cost > previous + WEIGHTS.overlap) break;
+        previous = cost;
+      }
+    }
+    move(members, best.x - x[members[0]], best.y - y[members[0]]);
+    placed.push(...members);
+  });
+};
+
 export const assess = (nodes: LayoutNode[], edges: LayoutEdge[]): LayoutQuality => {
   const diagram = new Diagram(nodes, edges);
   const quality = { crossings: 0, overlaps: 0, covered: 0, cramped: 0, cost: totalCost(diagram) };
@@ -334,8 +405,18 @@ export const assess = (nodes: LayoutNode[], edges: LayoutEdge[]): LayoutQuality 
   return quality;
 };
 
-/** New positions by class id, or null when the diagram cannot be improved. */
-export const arrange = (nodes: LayoutNode[], edges: LayoutEdge[]): Map<string, { x: number; y: number }> | null => {
+export type Positions = Map<string, { x: number; y: number }>;
+
+// Average move, relative to the size of a class, that makes two arrangements look different
+const DIFFERENT = 0.3;
+
+/**
+ * New positions by class id, or null when the diagram cannot be improved.
+ *
+ * With `earlier` positions, the best arrangement found that looks different from
+ * them: it can be worse than the current diagram.
+ */
+export const arrange = (nodes: LayoutNode[], edges: LayoutEdge[], earlier: Positions[] = []): Positions | null => {
   if (nodes.length < 2) return null;
   const count = nodes.length;
   const original = new Diagram(nodes, edges);
@@ -355,6 +436,51 @@ export const arrange = (nodes: LayoutNode[], edges: LayoutEdge[]): Map<string, {
   const order: number[] = [];
   byAngle.forEach(({ n }, position) => (order[n] = position));
 
+  const solve = (from: LayoutNode[], heat: number, seed: number) => {
+    const diagram = new Diagram(from, edges);
+    const random = seededRandom(seed);
+    improve(diagram, random, steps, heat);
+    gather(diagram, random);
+    improve(diagram, random, Math.round(steps / 3), 0.2);
+    return { diagram, cost: totalCost(diagram) };
+  };
+  // Keeps the diagram where it was; side -1 mirrors it
+  const place = (diagram: Diagram, side: number): Positions => {
+    const centre = centreOf(diagram);
+    return new Map(nodes.map(({ id }, n) => [id, {
+      x: snap(start.x) + side * snap(diagram.x[n] - centre.x),
+      y: snap(start.y) + snap(diagram.y[n] - centre.y),
+    }]));
+  };
+
+  if (earlier.length) {
+    const shuffled = (random: () => number) => {
+      const places = nodes.map((_, n) => n);
+      for (let i = places.length - 1; i > 0; i--) {
+        const j = Math.floor(random() * (i + 1));
+        [places[i], places[j]] = [places[j], places[i]];
+      }
+      return places;
+    };
+    const difference = (a: Positions, b: Positions) => nodes.reduce((sum, { id }) => {
+      const [p, q] = [a.get(id), b.get(id)];
+      return sum + (p && q ? Math.hypot(p.x - q.x, p.y - q.y) : 0);
+    }, 0) / count / start.unit;
+    const candidates = [0, 1, 2, 3].flatMap((attempt) => {
+      const seed = 100 * earlier.length + attempt;
+      const { diagram, cost } = solve(ring(shuffled(seededRandom(seed))), 15, seed);
+      return [1, -1].map((side) => {
+        const positions = place(diagram, side);
+        return { positions, cost, difference: Math.min(...earlier.map((other) => difference(positions, other))) };
+      });
+    });
+    const different = candidates.filter((candidate) => candidate.difference >= DIFFERENT);
+    return (different.length
+      ? different.reduce((a, b) => (b.cost < a.cost ? b : a))
+      : candidates.reduce((a, b) => (b.difference > a.difference ? b : a))
+    ).positions;
+  }
+
   let best = original;
   let bestCost = totalCost(original);
   const initialCost = bestCost;
@@ -365,11 +491,7 @@ export const arrange = (nodes: LayoutNode[], edges: LayoutEdge[]): Map<string, {
     { from: ring(order), heat: 15 },
     { from: ring(nodes.map((_, n) => n)), heat: 15 },
   ].forEach(({ from, heat }, attempt) => {
-    const diagram = new Diagram(from, edges);
-    const random = seededRandom(attempt + 1);
-    improve(diagram, random, steps, heat);
-    improve(diagram, random, Math.round(steps / 3), 0.2);
-    const cost = totalCost(diagram);
+    const { diagram, cost } = solve(from, heat, attempt + 1);
     if (cost < bestCost) {
       best = diagram;
       bestCost = cost;
@@ -380,9 +502,5 @@ export const arrange = (nodes: LayoutNode[], edges: LayoutEdge[]): Map<string, {
   // Mirroring costs nothing: choose the side closer to what people remember.
   const centre = centreOf(best);
   const similarity = nodes.reduce((sum, node, n) => sum + (node.x - start.x) * (best.x[n] - centre.x), 0);
-  const side = similarity < 0 ? -1 : 1;
-  return new Map(nodes.map(({ id }, n) => [id, {
-    x: snap(start.x) + side * snap(best.x[n] - centre.x),
-    y: snap(start.y) + snap(best.y[n] - centre.y),
-  }]));
+  return place(best, similarity < 0 ? -1 : 1);
 };

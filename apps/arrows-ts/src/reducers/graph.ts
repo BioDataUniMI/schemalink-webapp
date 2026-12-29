@@ -190,6 +190,10 @@ interface GettingGraphAction extends CategoryGraph<'GETTING_GRAPH_SUCCEEDED'> {
   storedGraph: Graph;
 }
 
+interface ReplaceGraphAction extends CategoryGraph<'REPLACE_GRAPH'> {
+  graph: Graph;
+}
+
 interface MoveNodesAction
   extends CategoryGraph<'MOVE_NODES' | 'MOVE_NODES_END_DRAG'> {
   guides?: Guides;
@@ -216,6 +220,7 @@ interface StylesAction extends CategoryGraph<'SET_GRAPH_STYLES'> {
 
 export type GraphAction =
   | CategoryGraph<'NEW_LOCAL_STORAGE_DIAGRAM'>
+  | (Action<'CLEAR_GRAPH'> & { category?: undefined })
   | CreateNodeAction
   | SetSchemaPropertiesAction
   | SetOntologiesAction
@@ -245,6 +250,7 @@ export type GraphAction =
   | MergeNodesAction
   | KeyValueAction<'SET_GRAPH_STYLE'>
   | GettingGraphAction
+  | ReplaceGraphAction
   | MoveNodesAction
   | DuplicateNodesAndRelationshipsAction
   | StylesAction
@@ -253,7 +259,11 @@ export type GraphAction =
 const graph = (state: Graph = emptyGraph(), action: GraphAction) => {
   switch (action.type) {
     case 'NEW_LOCAL_STORAGE_DIAGRAM':
+    case 'CLEAR_GRAPH':
       return emptyGraph();
+
+    case 'REPLACE_GRAPH':
+      return action.graph;
 
     case 'SET_SCHEMA_PROPERTIES': {
       return {

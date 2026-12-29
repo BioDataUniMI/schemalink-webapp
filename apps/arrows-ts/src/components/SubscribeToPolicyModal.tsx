@@ -213,6 +213,12 @@ class SubscribeToPolicyModal extends Component<SubscribeToPolicyModalProps, Subs
                     <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
                       <i className="database icon" style={{ color: '#21ba45' }}></i> Contribute to AI store
                     </p>
+                    <p
+                      style={{ fontWeight: 'bold', fontSize: '1.0em' }}
+                      title="Checks your schema as you edit it, marks classes and relationships green, yellow or red, and suggests improvements. You can turn it off at any time. Its checks do not use up your intelligent requests."
+                    >
+                      <i className="heartbeat icon" style={{ color: '#21ba45' }}></i> Live schema monitor
+                    </p>
                   <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
                     <i className="cogs icon" style={{ color: '#21ba45' }}></i> 100 intelligent requests
                   </p>
@@ -259,6 +265,12 @@ class SubscribeToPolicyModal extends Component<SubscribeToPolicyModalProps, Subs
                     </p>
                     <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
                       <i className="database icon" style={{ color: '#21ba45' }}></i> Contribute to AI store
+                    </p>
+                    <p
+                      style={{ fontWeight: 'bold', fontSize: '1.0em' }}
+                      title="Checks your schema as you edit it, marks classes and relationships green, yellow or red, and suggests improvements. You can turn it off at any time. Its checks do not use up your intelligent requests."
+                    >
+                      <i className="heartbeat icon" style={{ color: '#21ba45' }}></i> Live schema monitor
                     </p>
                   <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
                     <i className="cogs icon" style={{ color: '#21ba45' }}></i> Unlimited intelligent requests
