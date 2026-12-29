@@ -104,7 +104,7 @@ export default class GeneralInspector extends Component<
               Description
             </label>
             <Input
-              defaultValue={graph.description}
+              value={graph.description || ''}
               onChange={(e, { value }) =>
                 onSchemaPropertiesChange({
                   description: value,
@@ -117,7 +117,7 @@ export default class GeneralInspector extends Component<
               NER Guidelines
             </label>
             <Input
-              defaultValue={graph.nerGuidelines}
+              value={graph.nerGuidelines || ''}
               placeholder="e.g. Only extract diseases with a known OMIM ID"
               onChange={(e, { value }) =>
                 onSchemaPropertiesChange({
@@ -131,7 +131,7 @@ export default class GeneralInspector extends Component<
               RE Guidelines
             </label>
             <Input
-              defaultValue={graph.reGuidelines}
+              value={graph.reGuidelines || ''}
               placeholder="e.g. Only extract relations explicitly stated in the text"
               onChange={(e, { value }) =>
                 onSchemaPropertiesChange({

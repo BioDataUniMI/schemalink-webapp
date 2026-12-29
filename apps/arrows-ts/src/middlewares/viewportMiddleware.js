@@ -147,7 +147,7 @@ export const viewportMiddleware = (store) => (next) => (action) => {
       );
 
       if (scale) {
-        if (action.type === 'MOVE_NODES_END_DRAG') {
+        if (action.type === 'MOVE_NODES_END_DRAG' && !action.fitView) {
           if (scale > viewTransformation.scale) {
             let currentStep = 0;
             let duration = 1000;

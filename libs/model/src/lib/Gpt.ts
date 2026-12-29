@@ -41,7 +41,13 @@ export enum CommandKind {
   FixSubschemaExample,
   FixSubschemaCardinalities,
   ExplainEntities,
-  OpenGPTDialog
+  OpenGPTDialog,
+  SuggestRelationships,
+  ExtractSuperclass,
+  GenerateClassGuidelines,
+  GenerateRelationshipGuidelines,
+  GenerateSubschemaGuidelines,
+  GenerateSchemaGuidelines
 }
 
 interface Command {
@@ -136,6 +142,36 @@ interface AddAssociationsSimilarToEntities extends Command {
   kind: CommandKind.AddAssociationsSimilarToEntities;
   nodes?: string[];
   relationships?: string[];
+}
+
+interface SuggestRelationships extends Command {
+  kind: CommandKind.SuggestRelationships;
+  nodes: string[];
+}
+
+interface ExtractSuperclass extends Command {
+  kind: CommandKind.ExtractSuperclass;
+  nodes: string[];
+}
+
+interface GenerateClassGuidelines extends Command {
+  kind: CommandKind.GenerateClassGuidelines;
+  nodes: string[];
+}
+
+interface GenerateRelationshipGuidelines extends Command {
+  kind: CommandKind.GenerateRelationshipGuidelines;
+  relationships: string[];
+}
+
+interface GenerateSubschemaGuidelines extends Command {
+  kind: CommandKind.GenerateSubschemaGuidelines;
+  nodes?: string[];
+  relationships?: string[];
+}
+
+interface GenerateSchemaGuidelines extends Command {
+  kind: CommandKind.GenerateSchemaGuidelines;
 }
 
 interface ReifyClass extends Command {
@@ -275,6 +311,12 @@ export type CommandType =
   | AddAttributesToRelationship
   | AddRelationshipAttributesDescription
   | AddAssociationsSimilarToEntities
+  | SuggestRelationships
+  | ExtractSuperclass
+  | GenerateClassGuidelines
+  | GenerateRelationshipGuidelines
+  | GenerateSubschemaGuidelines
+  | GenerateSchemaGuidelines
   | AnnotateRelationshipOntology
   | AnnotateRelationshipExample
   | AnnotateRelationshipDescription
@@ -307,6 +349,12 @@ export type CommandType =
   | FixSubschemaOntology
   | FixSubschemaExample
   | FixSubschemaCardinalities;
+
+const GUIDELINES = `Extraction guidelines tell an annotator, human or LLM, which mentions to extract from a text.
+Write 2 to 4 short imperative sentences, specific to this domain, as one paragraph of plain text.`;
+const CLASS_GUIDELINES = `For a class, state which mentions qualify, which similar mentions to leave out, in particular those that belong to other classes of the schema, and which words to include in the mention.`;
+const RELATIONSHIP_GUIDELINES = `For a relationship, state what the text must say about subject and object, how to recognise which one is the subject by meaning, also in passive sentences, and what is not enough, such as a mere co-occurrence, a negation or a hypothesis.`;
+const GUIDELINES_LIMITS = `DO NOT repeat the description, explain the schema, mention YAML or LinkML, or invent codes and identifiers. If annotation_rules are already present, keep their requirements and improve them.`;
 
 export const computePrompt = (command: CommandType): string => {
   const INTRO = 'From the LinkML schema provided below, ';
@@ -351,7 +399,7 @@ export const computePrompt = (command: CommandType): string => {
   switch (command.kind) {
     case CommandKind.AddClassSimilarToClass:
       return `${INTRO}add a new class that is semantically similar to ${command.nodes}.
-Ensure that the new class fits within the context.
+Define exactly one new class with is_a: NamedEntity and a description in the same domain as the selected class. Do not output predicates or triples.
 Return ONLY the yaml code chunk containing the new class.
 
 ${command.fullSchema}`;
@@ -383,10 +431,10 @@ Return ONLY the yaml code chunk containing the new class(es).
 ${command.fullSchema}`;
     case CommandKind.AddClassAssociatedToClass:
       return `${INTRO}add a new class that can be in a relationship with ${command.nodes}.
-Ensure that the new class fits within the context.
+First define the new class with is_a: NamedEntity and a description. Use the same domain as the selected class. Never reference an undefined class.
 Add one or more new associations between the newly introduced class and ${command.nodes}.
 For each relationship, introduce a predicate (a class characterized by is_a: RelationshipType) and a new relationship (a class characterized by is_a: Triple).
-Return ONLY the yaml code chunk containing the new classes, predicates, and relationships.
+Return ONLY YAML under classes: with the new NamedEntity first, then its RelationshipType and Triple. Check that all three definitions are present.
 
 ${command.fullSchema}`;
     case CommandKind.AnnotateClassOntology:
@@ -511,7 +559,7 @@ is treated by
 ${command.fullSchema}`;
     case CommandKind.FixRelationshipDescription:
       return `${INTRO}if you retain it necessary, update/improve the description belonging to the relationship named ${command.relationships}Relationship.
-Ensure the new examples enhance clarity and are coherent to the relationship semantics.
+Return only a clear description consistent with the relationship semantics.
 
 ${command.fullSchema}`;
     case CommandKind.FixRelationshipAttributesName:
@@ -561,7 +609,63 @@ Return ONLY the yaml code chunk containing the new classes.
     case CommandKind.AddAssociationsSimilarToEntities:
       return `${INTRO}add one or more new relationships that semantically fit the context defined by the subschema${contextPart ? ` which includes the following ${contextPart}` : ""}.
 The new relationships should logically extend or complement the meaning and structure of these existing classes and relationships.
-Return ONLY the yaml code chunk containing the new relationships and their predicates. Every relationship needs to specify its subject and its object.
+Each relationship must connect to an existing class. If you introduce a new endpoint, include its full class definition (is_a: NamedEntity and a description or attributes).
+Return YAML under classes: with the Triple, its RelationshipType predicate, and any new class. Include slot_usage with subject, object and predicate ranges.
+
+${command.fullSchema}`;
+    case CommandKind.SuggestRelationships:
+      return `${INTRO}suggest the most meaningful relationships between the following classes: ${command.nodes.join(', ')}.
+Use only these classes as subject and object, and connect two different classes. DO NOT add or modify classes.
+Suggest only relationships that are relevant in this domain. Not every pair of classes needs one.
+Output only NEW relationships. DO NOT output, repeat or rephrase those already in the schema. If two classes are already connected, suggest a relationship with a different meaning, if there is a useful one.
+State each fact once: DO NOT output the inverse of a relationship (if A contains B, do not add B is located in A) or synonyms of it, neither for new relationships nor for those already in the schema.
+Name each predicate with a short verb phrase, without class names in it. "subject predicate object" must be a true sentence in which the subject performs or has the action, e.g. Pilot - flies - Aircraft and not Aircraft - flies - Pilot.
+For each relationship, introduce a predicate (a class characterized by is_a: RelationshipType, with its name in attributes -> id -> pattern) and a new relationship (a class characterized by is_a: Triple).
+Give each relationship a description that explains its meaning in this domain. DO NOT write "A triple where the subject is...".
+Include slot_usage with subject, object and predicate ranges. DO NOT include cardinalities.
+Return ONLY YAML under classes: with the new predicates and relationships.
+
+${command.fullSchema}`;
+    case CommandKind.GenerateClassGuidelines:
+      return `${INTRO}write the extraction guidelines for the class ${command.nodes}.
+${GUIDELINES}
+${CLASS_GUIDELINES}
+${GUIDELINES_LIMITS}
+Return ONLY the guidelines.
+
+${command.fullSchema}`;
+    case CommandKind.GenerateRelationshipGuidelines:
+      return `${INTRO}write the extraction guidelines for the relationship ${command.relationships}Relationship.
+${GUIDELINES}
+${RELATIONSHIP_GUIDELINES}
+${GUIDELINES_LIMITS}
+Return ONLY the guidelines.
+
+${command.fullSchema}`;
+    case CommandKind.GenerateSubschemaGuidelines:
+      return `${INTRO}write the extraction guidelines for each of the following ${contextPart}.
+${GUIDELINES}
+${CLASS_GUIDELINES}
+${RELATIONSHIP_GUIDELINES}
+${GUIDELINES_LIMITS}
+Return the guidelines of each class and relationship under its name.
+
+${command.fullSchema}`;
+    case CommandKind.GenerateSchemaGuidelines:
+      return `${INTRO}write the general extraction guidelines of the schema: one text for entities and one for relations.
+Extraction guidelines tell an annotator, human or LLM, which mentions to extract from a text.
+Write 2 to 4 short imperative sentences for each text, as one paragraph of plain text.
+entities: rules that hold for the mentions of every class, e.g. which kinds of mention to ignore, how to treat generic words, abbreviations and repeated mentions.
+relations: rules that hold for every relationship, e.g. how explicit the text must be, how to treat negated or hypothetical statements.
+DO NOT name any class or relationship of the schema: each has its own annotation_rules. The rules must stay valid if classes are added or removed. DO NOT explain the schema, mention YAML or LinkML, or invent codes and identifiers. If general_entity_annotation_rules or general_relation_annotation_rules are already present, keep their requirements and improve them.
+
+${command.fullSchema}`;
+    case CommandKind.ExtractSuperclass:
+      return `${INTRO}extract one superclass from the following classes: ${command.nodes.join(', ')}.
+subclasses: choose, among these classes only, those that are kinds of the same general concept. Prefer the group that shares the most attributes. Leave out a class that shares attributes only by coincidence.
+attributes: choose, among the shared attributes listed at the end, all those declared by every chosen subclass that have the same meaning in each of them.
+name: name the general concept in PascalCase, so that "every <subclass> is a <name>" is true for each subclass. Be as specific as the subclasses allow, avoid generic names such as Entity, Thing or Item. Name ONE concept: DO NOT join the names of the subclasses or use "And" or "Or" (for Teacher and Student, Person and not TeacherAndStudent). DO NOT use the name of a class already in the schema.
+description: define the general concept in one sentence. Say what it is, DO NOT mention its attributes or its subclasses.
 
 ${command.fullSchema}`;
     case CommandKind.AnnotateSubschemaOntology:
@@ -630,7 +734,7 @@ ${command.fullSchema}`;
     case CommandKind.FixSubschemaCardinalities:
       return `${INTRO}if you retain it necessary, update/fix/improve the cardinality for the following${relationshipsPart ? ` ${relationshipsPart}` : ""}${classesPart ? ` using the following ${classesPart} as a context` : ""}.
 Specify the cardinalities using the minimum_cardinality and maximum_cardinality attributes as in the context.
-IMPORTANT RULE: Note that minimum_cardinality MUST be strictly less than maximum_cardinality i.e. minimum_cardinality and maximum_cardinality CANNOT be equal e.g. minimum_cardinality=1 and maximum_cardinality=1 is NOT valid, instead minimum_cardinality=0 and maximum_cardinality=1 is valid.
+Use nonnegative integer bounds with minimum_cardinality <= maximum_cardinality. Equal bounds such as 1..1 are valid.
 Ensure the new cardinalities enhance clarity and are coherent to the association semantics.
 Return ONLY the yaml code chunk containing the updated relationships.
 
@@ -665,7 +769,7 @@ ${command.fullSchema}`;
       return `${INTRO} if you retain it necessary, update/improve the cardinality of the relationship named
 ${command.relationships}Relationship, specified using the minimum_cardinality and maximum_cardinality attributes.
 Ensure the new cardinalities enhance clarity and are coherent to the association semantics.
-Note that maximum_cardinality MUST be strictly greater than minimum_cardinality.
+Use nonnegative integer bounds with minimum_cardinality <= maximum_cardinality. Equal bounds such as 1..1 are valid.
 Return ONLY the yaml code chunk containing the updated class named ${command.relationships}Relationship.
 
 ${command.fullSchema}`;

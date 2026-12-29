@@ -60,7 +60,7 @@ const STEPS: Step[] = [
     target: '[data-tour="extract-btn"]',
     title: '🚀 Run AI Extraction',
     content:
-      'This is the star feature! Click Extract, paste a biomedical abstract, and SchemaLink will run GPT-powered extraction guided by your schema — grounding entities to ontologies like MONDO and ChEBI.',
+      'This is the star feature! Click Extract, paste a biomedical abstract, and SchemaLink will run AI-powered extraction guided by your schema — grounding entities to ontologies like MONDO and ChEBI.',
     placement: 'bottom',
     skipBeacon: true,
   },

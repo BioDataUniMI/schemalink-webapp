@@ -6,6 +6,16 @@ import { propertiesToAttributes } from './entities';
 import { camelCase, startCase } from 'lodash';
 import { patternDefinitionToAlgorithmicRules } from './patterns';
 
+export const guidelinesToAnnotations = (relationship: any): { annotation_rules?: string } => {
+  const rules =
+    relationship.ieGuidelines ??
+    (relationship.annotations?.annotationRules ||
+      relationship.annotations?.annotation_rules ||
+      relationship.annotationRules ||
+      relationship.annotation_rules);
+  return rules ? { annotation_rules: rules } : {};
+};
+
 enum RelationshipMember {
   SUBJECT = 'subject',
   OBJECT = 'object',
@@ -95,12 +105,8 @@ export const relationshipToRelationshipClass = (
 
     annotations: {
       'prompt.examples': relationship.examples ? relationship.examples.join(', ') : '',
-      // Support per-relationship annotation rules (string): prefer ieGuidelines
-      ...((relationship as any).ieGuidelines ? { annotation_rules: (relationship as any).ieGuidelines } : {}),
-      ...((relationship as any).annotation_rules ? { annotation_rules: (relationship as any).annotation_rules } : {}),
-      ...((relationship as any).annotationRules ? { annotation_rules: (relationship as any).annotationRules } : {}),
-      ...((relationship as any).annotations?.annotation_rules ? { annotation_rules: (relationship as any).annotations.annotation_rules } : {}),
-      ...((relationship as any).annotations?.annotationRules ? { annotation_rules: (relationship as any).annotations.annotationRules } : {}),
+      // The text edited on the canvas wins over the copies left by an import.
+      ...guidelinesToAnnotations(relationship),
       ...(patternDefinitionToAlgorithmicRules((relationship as any).pattern) ? { algorithmic_rules: patternDefinitionToAlgorithmicRules((relationship as any).pattern) } : {}),
     },
   };

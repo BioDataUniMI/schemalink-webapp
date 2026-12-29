@@ -27,6 +27,7 @@ Web-based tool for drawing schemas, powered by
     - pip install -r schemalink-api/requirements.txt
     - sqlite3 schemalink-api/chroma_data/chroma.sqlite3 < schemalink-api/vector_store.sql
     - chroma run --port 8001 --path schemalink-api/chroma_data
+    - in another tab: cd schemalink-api && python build_embeddings.py (once, after step 5's `.env` is ready; add `--provider open` or `--provider openai` to index for one provider only)
     
     Note: Ensure postgres runs on port 8001 (check that the port is free).
 

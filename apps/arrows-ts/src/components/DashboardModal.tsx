@@ -232,7 +232,8 @@ class DashboardModal extends Component<DashboardModalProps, DashboardModalState>
         const policies = ['trial', 'silver', 'gold', 'platinum'];
 
         return categories.map(category => {
-            const obj: any = { category };
+            // Name of this operation in the menu; the database keeps its original category name.
+            const obj: any = { category: category === 'openGPTDialog' ? 'custom instruction' : category };
             policies.forEach(policy => {
             obj[policy] = data[policy]?.[category] ?? 0;
             });

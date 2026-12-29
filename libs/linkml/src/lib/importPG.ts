@@ -1,15 +1,16 @@
+import { omit } from 'lodash';
 import { CollectionType, Ontology, RelationshipType, RequiredType } from '@neo4j-arrows/model';
 import {
   Attribute,
   LinkMLClass,
   LinkMLNode,
   LinkMLRelationship,
-  patternToRegexType,
   SpiresCoreClasses,
 } from './types';
 import { EnumType } from '@neo4j-arrows/model';
 import { normalizeOntologyToken } from './ontologies';
 import { algorithmicRulesToPatternDefinition } from './patterns';
+import { importRange } from './ranges';
 
 interface ImportNodesReturnType {
   nodes: LinkMLNode[];
@@ -42,18 +43,6 @@ const attributesToProperties = (
         array,
         pattern,
       } = value;
-      const intendedRange =
-        range || (pattern ? (patternToRegexType as any)[pattern] : undefined) || 'string';
-      const isExistingClassReference =
-        typeof intendedRange === 'string' && intendedRange in classes;
-      const isEnumReference =
-        typeof intendedRange === 'string' && intendedRange in enumNameToEnumType;
-      const finalRange = isExistingClassReference
-        ? intendedRange
-        : isEnumReference
-        ? enumNameToEnumType[intendedRange as string]
-        : 'string';
-
       return {
         ...properties,
         [key]: {
@@ -63,7 +52,7 @@ const attributesToProperties = (
             : required
             ? RequiredType.REQUIRED
             : RequiredType.OPTIONAL,
-          range: finalRange,
+          range: importRange({ range, pattern }, classes, enumNameToEnumType),
           collectionType: array
             ? CollectionType.ARRAY
             : multivalued
@@ -354,10 +343,11 @@ export const importPropertyGraphEdges = (
             ...((annotations?.algorithmic_rules || annotations?.algorithmicRules || parentEdgeClass?.annotations?.algorithmic_rules || parentEdgeClass?.annotations?.algorithmicRules || slot_usage?.['predicate']?.annotations?.algorithmic_rules || slot_usage?.['predicate']?.annotations?.algorithmicRules)
               ? { pattern: algorithmicRulesToPatternDefinition((annotations?.algorithmic_rules || annotations?.algorithmicRules || parentEdgeClass?.annotations?.algorithmic_rules || parentEdgeClass?.annotations?.algorithmicRules || slot_usage?.['predicate']?.annotations?.algorithmic_rules || slot_usage?.['predicate']?.annotations?.algorithmicRules) as string) }
               : {}),
-            annotations: {
-              ...(parentEdgeClass?.annotations ?? {}),
-              ...(annotations ?? {}),
-            },
+            // Guidelines go to ieGuidelines only: a second copy would become outdated.
+            annotations: omit(
+              { ...(parentEdgeClass?.annotations ?? {}), ...(annotations ?? {}) },
+              ['annotation_rules', 'annotationRules']
+            ),
             // expose annotation_rules as ieGuidelines on relationships for UI
             ...(annotations?.annotation_rules ? { ieGuidelines: annotations.annotation_rules } : {}),
             ...(annotations?.annotationRules ? { ieGuidelines: annotations.annotationRules } : {}),

@@ -137,7 +137,12 @@ export const doubleClick = (canvasPosition) => {
 
 export const rightClick = (canvasPosition) => {
   return function (dispatch, getState) {
-    dispatch(showContextMenu(canvasPosition));
+    const state = getState();
+    const item = getVisualGraph(state).entityAtPoint(toGraphPosition(state, canvasPosition));
+    const target = item
+      ? { kind: item.entityType === 'relationship' ? 'relationship' : 'class', id: item.id }
+      : { kind: 'schema' };
+    dispatch(showContextMenu(canvasPosition, target));
   };
 };
 

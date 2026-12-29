@@ -1,15 +1,16 @@
+import { omit } from 'lodash';
 import { CollectionType, Ontology, RelationshipType, RequiredType } from '@neo4j-arrows/model';
 import {
   Attribute,
   LinkMLClass,
   LinkMLNode,
   LinkMLRelationship,
-  patternToRegexType,
   SpiresCoreClasses,
 } from './types';
 import { EnumType } from '@neo4j-arrows/model';
 import { normalizeOntologyToken } from './ontologies';
 import { algorithmicRulesToPatternDefinition } from './patterns';
+import { importRange } from './ranges';
 
 interface ImportNodesReturnType {
   nodes: LinkMLNode[];
@@ -42,18 +43,6 @@ const attributesToProperties = (
         array,
         pattern,
       } = value;
-      const intendedRange =
-        range || (pattern ? (patternToRegexType as unknown as Record<string, any>)[pattern] : undefined) || 'string';
-      const isExistingClassReference =
-        typeof intendedRange === 'string' && intendedRange in classes;
-      const isEnumReference =
-        typeof intendedRange === 'string' && intendedRange in enumNameToEnumType;
-      const finalRange = isExistingClassReference
-        ? intendedRange
-        : isEnumReference
-        ? enumNameToEnumType[intendedRange as string]
-        : 'string';
-
       return {
         ...properties,
         [key]: {
@@ -63,7 +52,7 @@ const attributesToProperties = (
             : required
             ? RequiredType.REQUIRED
             : RequiredType.OPTIONAL,
-          range: finalRange,
+          range: importRange({ range, pattern }, classes, enumNameToEnumType),
           collectionType: array
             ? CollectionType.ARRAY
             : multivalued
@@ -314,10 +303,11 @@ export const importTriples = (
             target_minimum_cardinality,
             target_maximum_cardinality,
             description: description ?? '',
-            annotations: {
-              ...(predicate?.annotations ?? {}),
-              ...(annotations ?? {}),
-            },
+            // Guidelines go to ieGuidelines only: a second copy would become outdated.
+            annotations: omit(
+              { ...(predicate?.annotations ?? {}), ...(annotations ?? {}) },
+              ['annotation_rules', 'annotationRules']
+            ),
             // Preserve per-relationship annotation rules into ieGuidelines for UI compatibility
             ...(annotations?.annotation_rules ? { ieGuidelines: annotations.annotation_rules } : {}),
             ...(annotations?.annotationRules ? { ieGuidelines: annotations.annotationRules } : {}),

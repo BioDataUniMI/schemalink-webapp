@@ -6,10 +6,9 @@ import { defaultCallbackFactory } from './GptModal';
 import { sanitizeInternalGraph } from '../utils/sanitizeGraph';
 import { fromGraph, SpiresType, toYaml } from '@neo4j-arrows/linkml';
 import yaml from 'js-yaml';
+import { suggestPubmedKeywords } from '@neo4j-arrows/api';
+import { buildPubmedQuery, summarizeSchema } from '../utils/pubmedKeywords';
 
-import {
-  CommandKind
-} from '@neo4j-arrows/model';
 
 const storageNames = {
   LOCAL_STORAGE: 'Web Browser storage',
@@ -277,6 +276,16 @@ const storageIcon = (storageMode) => {
   }
 };
 
+const emptyPubmedSearch = () => ({
+  pubmedKeywords: ['', '', ''],
+  pubmedSuggesting: false,
+  pubmedSuggestError: null,
+  pubmedResults: [],
+  pubmedSearching: false,
+  pubmedError: null,
+  pubmedNotice: null,
+});
+
 class Header extends PureComponent {
   state = { 
     open: false,
@@ -297,10 +306,7 @@ class Header extends PureComponent {
     extractResult: null,
     extractError: null,
     extractVisibleClasses: {},
-    pubmedQuery: '',
-    pubmedResults: [],
-    pubmedSearching: false,
-    pubmedError: null,
+    ...emptyPubmedSearch(),
     // streaming state
     streamProgress: [],   // [{className, type, status, count, finalCount, removedByFilter, removedByGrounding, hasAnnotator}]
     streamCurrentClass: null,
@@ -473,14 +479,65 @@ class Header extends PureComponent {
     }
   };
 
-  searchPubmed = async () => {
-    const { pubmedQuery } = this.state;
-    if (!pubmedQuery.trim()) return;
-    this.setState({ pubmedSearching: true, pubmedError: null, pubmedResults: [] });
+  openPubmedSearch = () => {
+    this.setState({ extractTextSource: 'pubmed' });
+    if (!this.state.pubmedSuggesting && this.state.pubmedKeywords.every(k => !k.trim())) {
+      this.suggestKeywords();
+    }
+  };
+
+  suggestKeywords = async () => {
+    const { graph, diagramName } = this.props;
+    const summary = summarizeSchema(graph, diagramName);
+    if (summary.entities.length === 0) return;
+    // Every edit or reset replaces the array: a late reply must not overwrite it.
+    const before = this.state.pubmedKeywords;
+    const request = (this.keywordRequest = {});
+    this.setState({ pubmedSuggesting: true, pubmedSuggestError: null });
+    let update;
     try {
-      const searchUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term=${encodeURIComponent(pubmedQuery)}&retmax=5&retmode=json`;
-      const searchData = await fetch(searchUrl).then(r => r.json());
-      const ids = searchData?.esearchresult?.idlist || [];
+      const pubmedKeywords = await suggestPubmedKeywords(
+        summary,
+        before.map(k => k.trim().slice(0, 200)).filter(Boolean),
+        import.meta.env.VITE_OPENAI_PUBMED_KEYWORDS_ENDPOINT
+      );
+      update = { pubmedKeywords };
+    } catch (e) {
+      console.error('Keyword suggestion failed:', e);
+      update = { pubmedSuggestError: `Could not suggest keywords, you can type your own. (${e.message})` };
+    }
+    if (this.keywordRequest !== request) return;
+    this.setState(state => ({
+      pubmedSuggesting: false,
+      ...(state.pubmedKeywords === before ? update : {}),
+    }));
+  };
+
+  setPubmedKeyword = (index, value) => {
+    this.setState(({ pubmedKeywords }) => ({
+      pubmedKeywords: pubmedKeywords.map((k, i) => (i === index ? value : k)),
+    }));
+  };
+
+  searchPubmed = async () => {
+    const { pubmedKeywords } = this.state;
+    const query = buildPubmedQuery(pubmedKeywords, 'AND');
+    if (!query || this.state.pubmedSearching) return;
+    this.setState({ pubmedSearching: true, pubmedError: null, pubmedNotice: null, pubmedResults: [] });
+    try {
+      const findIds = async (term) => {
+        const searchUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term=${encodeURIComponent(term)}&retmax=5&sort=relevance&retmode=json`;
+        const searchData = await fetch(searchUrl).then(r => r.json());
+        return searchData?.esearchresult?.idlist || [];
+      };
+      let ids = await findIds(query);
+      const anyQuery = buildPubmedQuery(pubmedKeywords, 'OR');
+      if (ids.length === 0 && anyQuery !== query) {
+        ids = await findIds(anyQuery);
+        if (ids.length > 0) {
+          this.setState({ pubmedNotice: 'No article matches all the keywords. Showing articles that match at least one.' });
+        }
+      }
       if (ids.length === 0) {
         this.setState({ pubmedSearching: false, pubmedResults: [], pubmedError: 'No results found.' });
         return;
@@ -646,15 +703,15 @@ class Header extends PureComponent {
                 updateProgress(cls, { status: 'extracting' }, 'entity');
                 if (!_extractingLogged.has(cls) && isEntityCls) {
                   _extractingLogged.add(cls);
-                  addLog('🔵', `${cls} — calling GPT…`);
+                  addLog('🔵', `${cls} — calling the model…`);
                 }
               } else if (evt === 'NE_INIT') {
                 updateProgress(cls, { status: 'extracting', count: cnt }, 'entity');
                 if (!_extractingLogged.has(cls) && isEntityCls) {
                   _extractingLogged.add(cls);
-                  addLog('🔵', `${cls} — calling GPT…`);
+                  addLog('🔵', `${cls} — calling the model…`);
                 }
-                if (isEntityCls) addLog('📋', `  ${cls}: GPT returned ${cnt} mention${cnt !== 1 ? 's' : ''}`);
+                if (isEntityCls) addLog('📋', `  ${cls}: the model returned ${cnt} mention${cnt !== 1 ? 's' : ''}`);
               } else if (evt === 'NE_FILTER_REMOVED') {
                 if (isEntityCls && cnt > 0) addLog('✂️', `  ${cls}: ${cnt} removed by rules`);
               } else if (evt === 'NE_FILTERED') {
@@ -676,15 +733,15 @@ class Header extends PureComponent {
                 updateProgress(cls, { status: 'extracting' }, 'relation');
                 if (!_extractingLogged.has(cls) && isRelationCls) {
                   _extractingLogged.add(cls);
-                  addLog('🔵', `${cls} — calling GPT…`);
+                  addLog('🔵', `${cls} — calling the model…`);
                 }
               } else if (evt === 'RE_INIT') {
                 updateProgress(cls, { status: 'extracting', count: cnt }, 'relation');
                 if (!_extractingLogged.has(cls) && isRelationCls) {
                   _extractingLogged.add(cls);
-                  addLog('🔵', `${cls} — calling GPT…`);
+                  addLog('🔵', `${cls} — calling the model…`);
                 }
-                if (isRelationCls) addLog('📋', `  ${cls}: GPT returned ${cnt} relation${cnt !== 1 ? 's' : ''}`);
+                if (isRelationCls) addLog('📋', `  ${cls}: the model returned ${cnt} relation${cnt !== 1 ? 's' : ''}`);
               } else if (evt === 'RE_VALIDATING') {
                 const info = data && typeof data === 'object' ? data : {};
                 if (isRelationCls) addLog('🔄', `  ${cls}: validating ${info.raw ?? cnt} pairs (${info.subject} ↔ ${info.object})…`);
@@ -772,7 +829,7 @@ class Header extends PureComponent {
       ...rels.filter(r => r.type).map(r => r.type),
     ];
     const autoTitle = classNames.slice(0, 3).join(', ') || 'Extraction';
-    // Count GPT calls from result trace
+    // Count model calls from result trace
     const trace = result?.trace || {};
     const callCount = Object.keys(trace).length;
     try {
@@ -945,7 +1002,7 @@ class Header extends PureComponent {
                   if (isAuthenticated && this.state.canGenerate) {
                     onGenerateClick(
                       defaultCallbackFactory(
-                        CommandKind,
+                        'Generate',
                         ontologies,
                         graph,
                         separation,
@@ -953,7 +1010,8 @@ class Header extends PureComponent {
                         importNodesAndRelationships,
                         setDiagramName,
                         graph.nodes,
-                        graph.relationships
+                        graph.relationships,
+                        this.props.diagramName
                       )
                     );
                   }
@@ -1152,9 +1210,7 @@ class Header extends PureComponent {
                     extractSchemaSource: 'canvas',
                     extractSchema: canvasSchema,
                     extractTextSource: 'type',
-                    pubmedQuery: '',
-                    pubmedResults: [],
-                    pubmedError: null,
+                    ...emptyPubmedSearch(),
                   });
                 }}
               />
@@ -1162,7 +1218,7 @@ class Header extends PureComponent {
             </div>
             <Modal
               open={this.state.extractOpen}
-                onClose={() => this.setState({ extractOpen: false, extractView: 'input', extractResult: null, extractError: null, pubmedResults: [], pubmedQuery: '', pubmedError: null, extractModel: 'gpt-4o-mini', streamProgress: [], streamCurrentClass: null, streamLog: [], extractSelectedKG: null, extractMainTab: 'extract', historySelectedItem: null })}
+                onClose={() => this.setState({ extractOpen: false, extractView: 'input', extractResult: null, extractError: null, ...emptyPubmedSearch(), extractModel: 'gpt-4o-mini', streamProgress: [], streamCurrentClass: null, streamLog: [], extractSelectedKG: null, extractMainTab: 'extract', historySelectedItem: null })}
               closeOnDimmerClick={false}
               closeOnEscape={false}
               size="large"
@@ -1251,7 +1307,7 @@ class Header extends PureComponent {
                           <span style={{ background: '#dbeafe', color: '#1e40af', borderRadius: '12px', padding: '3px 10px', fontSize: '12px', fontWeight: 600 }}>{entryCount} entities</span>
                           <span style={{ background: '#f3e8ff', color: '#6b21a8', borderRadius: '12px', padding: '3px 10px', fontSize: '12px', fontWeight: 600 }}>{relCount} relations</span>
                           {historySelectedItem.call_count != null && (
-                            <span style={{ background: '#fef9c3', color: '#854d0e', borderRadius: '12px', padding: '3px 10px', fontSize: '12px', fontWeight: 600 }}>{historySelectedItem.call_count} GPT calls</span>
+                            <span style={{ background: '#fef9c3', color: '#854d0e', borderRadius: '12px', padding: '3px 10px', fontSize: '12px', fontWeight: 600 }}>{historySelectedItem.call_count} model calls</span>
                           )}
                           <span style={{ background: historySelectedItem.extraction_status === 'success' ? '#dcfce7' : '#fee2e2', color: historySelectedItem.extraction_status === 'success' ? '#166534' : '#991b1b', borderRadius: '12px', padding: '3px 10px', fontSize: '12px', fontWeight: 600 }}>
                             {historySelectedItem.extraction_status || 'success'}
@@ -1476,7 +1532,8 @@ class Header extends PureComponent {
 
                 {/* ── Extract tab ──────────────────────────────────────── */}
                 {this.state.extractMainTab === 'extract' && this.state.extractView === 'input' && (() => {
-                  const { extractSchemaSource, extractTextSource, pubmedQuery, pubmedResults, pubmedSearching, pubmedError } = this.state;
+                  const { extractSchemaSource, extractTextSource, pubmedKeywords, pubmedSuggesting, pubmedSuggestError, pubmedResults, pubmedSearching, pubmedError, pubmedNotice } = this.state;
+                  const hasKeywords = pubmedKeywords.some(k => k.trim());
                   const graph = this.props.graph;
                   const nodeLabels = (graph?.nodes || []).map(n => n.caption || n.labels?.[0] || '').filter(Boolean);
                   const relTypes = (graph?.relationships || []).map(r => r.type || '').filter(Boolean);
@@ -1545,7 +1602,7 @@ class Header extends PureComponent {
                               <Icon name="keyboard outline" />Type / Paste
                             </span>
                             <span style={sourcePill(extractTextSource === 'pubmed')}
-                              onClick={() => this.setState({ extractTextSource: 'pubmed' })}>
+                              onClick={this.openPubmedSearch}>
                               <Icon name="search" />Search PubMed
                             </span>
                           </div>
@@ -1559,23 +1616,49 @@ class Header extends PureComponent {
                             />
                           ) : (
                             <div>
-                              <div style={{ display: 'flex', gap: '6px', marginBottom: '8px' }}>
-                                <input
-                                  style={{ flex: 1, padding: '7px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', fontSize: '13px' }}
-                                  placeholder="e.g. drug-induced liver injury"
-                                  value={pubmedQuery}
-                                  onChange={(e) => this.setState({ pubmedQuery: e.target.value })}
-                                  onKeyDown={(e) => e.key === 'Enter' && this.searchPubmed()}
+                              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
+                                <span style={{ fontSize: '12px', color: '#64748b' }} role="status">
+                                  {pubmedSuggesting
+                                    ? <><Icon name="spinner" loading />Suggesting keywords from your schema…</>
+                                    : 'Keywords (edit them or leave some blank)'}
+                                </span>
+                                <Button
+                                  basic size="mini" type="button"
+                                  icon="magic"
+                                  content={hasKeywords ? 'Suggest others' : 'Suggest'}
+                                  title="Suggest keywords from the schema on the canvas"
+                                  disabled={pubmedSuggesting || nodeLabels.length === 0}
+                                  onClick={this.suggestKeywords}
                                 />
+                              </div>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+                                {pubmedKeywords.map((keyword, i) => (
+                                  <input
+                                    key={i}
+                                    aria-label={`Keyword ${i + 1}`}
+                                    style={{ flex: '1 1 110px', minWidth: 0, padding: '7px 10px', border: '1px solid #cbd5e1', borderRadius: '6px', fontSize: '13px' }}
+                                    placeholder={`Keyword ${i + 1}`}
+                                    title={keyword}
+                                    value={keyword}
+                                    onChange={(e) => this.setPubmedKeyword(i, e.target.value)}
+                                    onKeyDown={(e) => e.key === 'Enter' && this.searchPubmed()}
+                                  />
+                                ))}
                                 <Button
                                   primary size="small"
                                   loading={pubmedSearching}
-                                  disabled={pubmedSearching || !pubmedQuery.trim()}
+                                  disabled={pubmedSearching || !hasKeywords}
                                   onClick={this.searchPubmed}
                                   icon="search"
                                   content="Search"
                                 />
                               </div>
+                              {pubmedSuggestError && (
+                                <div style={{ color: '#92400e', fontSize: '12px', marginBottom: '6px' }}>{pubmedSuggestError}</div>
+                              )}
+                              {pubmedNotice && (
+                                <div style={{ color: '#92400e', fontSize: '12px', marginBottom: '6px' }}>{pubmedNotice}</div>
+                              )}
                               {pubmedError && (
                                 <div style={{ color: '#b91c1c', fontSize: '12px', marginBottom: '6px' }}>{pubmedError}</div>
                               )}
@@ -2024,6 +2107,8 @@ class Header extends PureComponent {
                       case 'DRUGBANK':
                       case 'DB':
                         return `https://go.drugbank.com/drugs/${local}`;
+                      case 'RNACENTRAL':
+                        return `https://rnacentral.org/rna/${local}`;
                       case 'PR':
                         return `https://www.ebi.ac.uk/ols4/ontologies/pr/terms?iri=${encodeURIComponent(`${oboBase}/PR_${local}`)}`;
                       case 'PW':
@@ -2251,7 +2336,7 @@ class Header extends PureComponent {
 
                                         {/* Right-side badges */}
                                         <div style={{ display:'flex', flexDirection:'column', alignItems:'flex-end', gap:'3px', flexShrink:0 }}>
-                                          {durationMs != null && <Badge color='#f1f5f9' text='#475569' title='GPT call duration'>⏱ {durationMs < 1000 ? `${durationMs}ms` : `${(durationMs/1000).toFixed(1)}s`}</Badge>}
+                                          {durationMs != null && <Badge color='#f1f5f9' text='#475569' title='Model call duration'>⏱ {durationMs < 1000 ? `${durationMs}ms` : `${(durationMs/1000).toFixed(1)}s`}</Badge>}
                                           {promptTok != null && <Badge color='#eff6ff' text='#1d4ed8' title='Prompt + completion tokens'>↑{promptTok} ↓{compTok}</Badge>}
                                           {expandedItems?.length > 0 && (
                                             <span style={{ fontSize:'10px', color:'#94a3b8' }}>{isExpanded ? '▲ collapse' : '▼ expand'}</span>
@@ -2316,7 +2401,7 @@ class Header extends PureComponent {
                                               ];
                                               const ac = accentColors[i % accentColors.length];
 
-                                              // GPT extraction step
+                                              // Model extraction step
                                               const gptOutcome = init.length === 0
                                                 ? <span style={{ color:'#94a3b8' }}>no mentions extracted</span>
                                                 : <span><strong style={{ color: ac.text }}>{init.length}</strong> mention{init.length !== 1 ? 's' : ''} extracted: <em style={{ color:'#475569' }}>{init.slice(0,4).map(labelOf).join(', ')}{init.length > 4 ? ` +${init.length-4} more` : ''}</em></span>;
@@ -2333,7 +2418,7 @@ class Header extends PureComponent {
                                                 }}>
                                                   <ClassRow
                                                     stepKey={`ne_gpt_${cls}`}
-                                                    step={`${cls} — GPT extraction`}
+                                                    step={`${cls} — Model extraction`}
                                                     status={init.length > 0 ? '🔵' : '⚪'}
                                                     outcome={gptOutcome}
                                                     timing={timing}
@@ -2423,7 +2508,7 @@ class Header extends PureComponent {
                                                 }}>
                                                   <ClassRow
                                                     stepKey={`re_gpt_${cls}`}
-                                                      step={`${humanizeRelationClass(cls)} — GPT extraction`}
+                                                      step={`${humanizeRelationClass(cls)} — Model extraction`}
                                                     status={init.length > 0 ? '🔵' : '⚪'}
                                                     outcome={
                                                       init.length === 0
@@ -3244,7 +3329,7 @@ class Header extends PureComponent {
                     <Button
                       icon="arrow left"
                       content="Back"
-                        onClick={() => this.setState({ extractView: 'input', extractResult: null, extractError: null, extractActiveTab: 'text', pubmedResults: [], pubmedQuery: '', pubmedError: null, extractSelectedKG: null })}
+                        onClick={() => this.setState({ extractView: 'input', extractResult: null, extractError: null, extractActiveTab: 'text', pubmedResults: [], pubmedError: null, pubmedNotice: null, extractSelectedKG: null })}
                       basic
                     />
                   )}
@@ -3312,7 +3397,7 @@ class Header extends PureComponent {
                       content="Run Extraction"
                     />
                   )}
-                    <Button onClick={() => this.setState({ extractOpen: false, extractView: 'input', extractResult: null, extractError: null, pubmedResults: [], pubmedQuery: '', pubmedError: null, extractModel: 'gpt-4o-mini', streamProgress: [], streamCurrentClass: null, streamLog: [], extractSelectedKG: null, extractMainTab: 'extract', historySelectedItem: null })} basic>
+                    <Button onClick={() => this.setState({ extractOpen: false, extractView: 'input', extractResult: null, extractError: null, ...emptyPubmedSearch(), extractModel: 'gpt-4o-mini', streamProgress: [], streamCurrentClass: null, streamLog: [], extractSelectedKG: null, extractMainTab: 'extract', historySelectedItem: null })} basic>
                     Close
                   </Button>
                 </div>

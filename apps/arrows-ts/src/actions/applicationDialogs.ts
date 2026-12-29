@@ -1,3 +1,5 @@
+import type { SchemaEditCallback } from '../utils/schemaPreview';
+import type { CheckTarget } from '../utils/schemaChecks';
 import { Point } from '@neo4j-arrows/model';
 
 export const loginSuccess = (userData) => {
@@ -92,7 +94,7 @@ export const hideExportDialog = () => {
 };
 
 export const showGptModal = (
-  callback?: (text: string) => Promise<void>,
+  callback?: SchemaEditCallback,
   startingPrompt?: string,
   operationName?: string
 ) => {
@@ -123,7 +125,8 @@ export const hideGptExplanationModal = () => {
   };
 };
 
-export const showContextMenu = (canvasPosition: Point) => ({
+export const showContextMenu = (canvasPosition: Point, target: CheckTarget) => ({
+  target,
   type: 'SHOW_CONTEXT_MENU',
   canvasPosition,
 });

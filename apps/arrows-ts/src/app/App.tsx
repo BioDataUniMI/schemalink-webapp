@@ -60,6 +60,7 @@ export interface AppProps {
   showImportDialog: boolean;
   showEnumRegexDialog: boolean;
   showOntologiesDialog: boolean;
+  gptModalOpen: boolean;
   pickingFromLocalStorage: boolean;
   onCancelPicker: any;
   canvasHeight: number;
@@ -315,7 +316,8 @@ class App extends Component<AppProps, AppState> {
       return;
     }
 
-    if (ignoreTarget(ev)) return;
+    // The diagram must not change under a pending intelligent operation.
+    if (ignoreTarget(ev) || this.props.gptModalOpen) return;
 
     const handled = this.props.fireAction(ev);
     if (handled) {
@@ -325,12 +327,12 @@ class App extends Component<AppProps, AppState> {
   }
 
   handleCopy(ev: ClipboardEvent) {
-    if (ignoreTarget(ev)) return;
+    if (ignoreTarget(ev) || this.props.gptModalOpen) return;
     this.props.handleCopy(ev);
   }
 
   handlePaste(ev: ClipboardEvent) {
-    if (ignoreTarget(ev)) return;
+    if (ignoreTarget(ev) || this.props.gptModalOpen) return;
     ev.preventDefault();
     ev.stopPropagation();
     this.props.handlePaste(ev);
@@ -409,6 +411,7 @@ const mapStateToProps = (state: ArrowsState) => ({
   showImportDialog: state.applicationDialogs.showImportDialog,
   showEnumRegexDialog: state.applicationDialogs.showEnumRegexDialog,
   showOntologiesDialog: state.applicationDialogs.showOntologiesDialog,
+  gptModalOpen: state.applicationDialogs.gptModal.open,
   userData: state.applicationDialogs.userData,
   separation: nodeSeparation(state),
   ontologies: getOntologies(state).ontologies,

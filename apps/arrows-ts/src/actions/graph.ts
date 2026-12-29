@@ -526,6 +526,14 @@ export const moveNodesEndDrag = (
   };
 };
 
+/** Move the classes in a single step that can be undone, and show them all. */
+export const repositionNodes = (nodes: Node[]): GraphAction => ({
+  category: 'GRAPH',
+  type: 'MOVE_NODES_END_DRAG',
+  nodePositions: nodes.map(({ id, position }) => ({ nodeId: id, position })),
+  fitView: true,
+});
+
 export const setNodeCaption = (
   selection: EntitySelection,
   caption: string
@@ -997,7 +1005,11 @@ export const reverseRelationships = (
   selection,
 });
 
-export const importNodesAndRelationships = (importedGraph: Graph) => {
+// Pass schemaProperties to set them in the same undoable step as the import.
+export const importNodesAndRelationships = (
+  importedGraph: Graph,
+  schemaProperties?: SchemaProperties & Pick<Graph, 'style'>
+) => {
   return function (dispatch: Dispatch, getState: () => ArrowsState) {
     const state = getState();
     const graph = getPresentGraph(state);
@@ -1060,6 +1072,7 @@ export const importNodesAndRelationships = (importedGraph: Graph) => {
       type: 'IMPORT_NODES_AND_RELATIONSHIPS',
       nodes: newNodes,
       relationships: newRelationships,
+      schemaProperties,
     });
   };
 };

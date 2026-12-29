@@ -209,6 +209,9 @@ export type LinkMLNode = Omit<Node, 'style' | 'position'>;
 export type LinkMLRelationship = Omit<Relationship, 'style'> & { annotations?: Annotations };
 export type LinkMLGraph = {
   description: string;
+  license?: string;
+  nerGuidelines?: string;
+  reGuidelines?: string;
   general_entity_annotation_rules?: string;
   general_relation_annotation_rules?: string;
   nodes: LinkMLNode[];

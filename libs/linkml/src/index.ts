@@ -29,6 +29,7 @@ import {
 } from './lib/naming';
 import { camelCase, snakeCase, startCase } from 'lodash';
 import {
+  guidelinesToAnnotations,
   relationshipToRelationshipClass,
   relationshipToRelationshipClassPG,
   relationshipToPredicateClass,
@@ -292,11 +293,7 @@ export const fromGraph = (
             ...(Object.keys(attributes) && Object.keys(attributes).length ? { attributes } : {}),
               annotations: {
                 ...(relationship.ontologies && relationship.ontologies.length ? { annotators: toAnnotators(relationship.ontologies || []) } : {}),
-                ...(relationship.ieGuidelines ? { annotation_rules: relationship.ieGuidelines } : {}),
-                ...(relationship.annotation_rules ? { annotation_rules: relationship.annotation_rules } : {}),
-                ...(relationship.annotationRules ? { annotation_rules: relationship.annotationRules } : {}),
-                ...(relationship.annotations?.annotation_rules ? { annotation_rules: relationship.annotations.annotation_rules } : {}),
-                ...(relationship.annotations?.annotationRules ? { annotation_rules: relationship.annotations.annotationRules } : {}),
+                ...guidelinesToAnnotations(relationship),
                 ...(patternDefinitionToAlgorithmicRules((relationship as any).pattern) ? { algorithmic_rules: patternDefinitionToAlgorithmicRules((relationship as any).pattern) } : {}),
               },
               },
@@ -559,7 +556,7 @@ return {
 
 // RDF-like LinkML to internal Graph representation
 export const toGraph = (
-  { classes, description, enums: maybeEnums, general_entity_annotation_rules, general_relation_annotation_rules }: LinkML,
+  { classes, description, license, enums: maybeEnums, general_entity_annotation_rules, general_relation_annotation_rules }: LinkML,
   ontologies: Ontology[]
 ): LinkMLGraph => {
   const enumNameToEnumType = mapImportedEnums(maybeEnums as any);
@@ -583,6 +580,7 @@ export const toGraph = (
 
   return {
     description,
+    ...(license ? { license } : {}),
     ...(general_entity_annotation_rules ? { general_entity_annotation_rules } : {}),
     ...(general_entity_annotation_rules ? { nerGuidelines: general_entity_annotation_rules } : {}),
     ...(general_relation_annotation_rules ? { general_relation_annotation_rules } : {}),
@@ -594,7 +592,7 @@ export const toGraph = (
 
 // PG-like LinkML to internal Graph representation
 export const toGraphPG = (
-  { classes, description, enums: maybeEnums, general_entity_annotation_rules, general_relation_annotation_rules }: LinkML,
+  { classes, description, license, enums: maybeEnums, general_entity_annotation_rules, general_relation_annotation_rules }: LinkML,
   ontologies: Ontology[]
 ): LinkMLGraph => {
   const enumNameToEnumType = mapImportedEnums(maybeEnums as any);
@@ -603,6 +601,7 @@ export const toGraphPG = (
 
   return {
     description,
+    ...(license ? { license } : {}),
     ...(general_entity_annotation_rules ? { general_entity_annotation_rules } : {}),
     ...(general_entity_annotation_rules ? { nerGuidelines: general_entity_annotation_rules } : {}),
     ...(general_relation_annotation_rules ? { general_relation_annotation_rules } : {}),

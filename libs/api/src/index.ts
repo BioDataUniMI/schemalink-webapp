@@ -1,5 +1,42 @@
 /// <reference types="vite/client" />
 import { Node, Ontology, Relationship } from '@neo4j-arrows/model';
+
+const useOpenModels = import.meta.env.VITE_GENERATION_PROVIDER !== 'openai';
+
+// Separate routes prevent older servers from silently using OpenAI.
+const providerUrl = (url: string): string => {
+  if (!useOpenModels) return url;
+  const endpoint = new URL(url, window.location.origin);
+  if (!/\/openai\/(ask|generate|pubmed-keywords)\/?$/.test(endpoint.pathname)) {
+    throw new Error('Unsupported generation endpoint');
+  }
+  endpoint.pathname = endpoint.pathname.replace('/openai/', '/open/');
+  return endpoint.href;
+};
+
+export interface SchemaSummary {
+  title: string;
+  entities: { name: string; description: string }[];
+  relations: { subject: string; predicate: string; object: string }[];
+}
+
+export const suggestPubmedKeywords = async (
+  summary: SchemaSummary,
+  exclude: string[],
+  url: string
+): Promise<string[]> => {
+  const response = await fetch(providerUrl(url), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...summary, exclude }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || !Array.isArray(data.keywords)) {
+    throw new Error(data.error || `Request failed with status ${response.status}`);
+  }
+  return data.keywords;
+};
+
 export const generate = async (
   prompt: string,
   url: string,
@@ -16,7 +53,7 @@ export const generate = async (
     full_schema: fullSchema,
   });
 
-  const response = await fetch(url, {
+  const response = await fetch(providerUrl(url), {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -33,7 +70,9 @@ export const generate = async (
       alert("OpenAI rate or fund limit exceeded. An email will be sent to the admin.");
     } else {
       const errorData = await response.json().catch(() => ({}));
-      const errorMessage = errorData?.error || "An error occurred while generating the response.";
+      const errorMessage = errorData?.error || (response.status === 404
+        ? "Generation endpoint unavailable. Check your API configuration."
+        : "An error occurred while generating the response.");
       alert(errorMessage);
     }
     throw new Error(`Request failed with status ${response.status}`);

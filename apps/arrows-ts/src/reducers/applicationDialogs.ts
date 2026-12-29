@@ -1,8 +1,11 @@
+import type { SchemaEditCallback } from '../utils/schemaPreview';
+import type { CheckTarget } from '../utils/schemaChecks';
 import { Action } from 'redux';
 import { retrieveHelpDismissed } from '../actions/localStorage';
 import { Point } from '@neo4j-arrows/model';
 
 export type ContextMenuState = {
+  target: CheckTarget;
   open: boolean;
   x: number;
   y: number;
@@ -11,7 +14,7 @@ export type ContextMenuState = {
 export type GptModalState = {
   open: boolean;
   startingPrompt: string;
-  callback?: (text: string) => Promise<void>;
+  callback?: SchemaEditCallback;
   operationName?: string;
 };
 
@@ -41,12 +44,13 @@ export type ApplicationDialogsState = {
 };
 
 interface ShowContextMenuAction extends Action<'SHOW_CONTEXT_MENU'> {
+  target: CheckTarget;
   canvasPosition: Point;
 }
 
 interface ShowGptModalAction extends Action<'SHOW_GPT_MODAL'> {
   startingPrompt: string;
-  callback?: (text: string) => Promise<void>;
+  callback?: SchemaEditCallback;
   operationName?: string;
 }
 
@@ -125,7 +129,7 @@ export default function applicationDialogs(
     showOntologiesDialog: false,
     gptModal: { open: false, startingPrompt: '' },
     gptExplanationModal: { open: false, explanation: '' },
-    contextMenu: { open: false, x: 0, y: 0 },
+    contextMenu: { open: false, x: 0, y: 0, target: { kind: 'schema' } },
     showHelpDialog: !retrieveHelpDismissed(),
   },
   action: ApplicationDialogsAction
@@ -269,6 +273,7 @@ export default function applicationDialogs(
         contextMenu: {
           ...state.contextMenu,
           open: true,
+          target: action.target,
           x: action.canvasPosition.x,
           y: action.canvasPosition.y,
         },

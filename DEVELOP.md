@@ -25,3 +25,17 @@ make CI faster.
 ## Further help
 
 Visit the [Nx Documentation](https://nx.dev) to learn more.
+
+## Schema generation
+
+Schema generation and explanations default to Qwen 35B via Ollama.
+Set `VITE_GENERATION_PROVIDER=openai` in `apps/arrows-ts/.env` and restart
+Vite or rebuild to use GPT-4o mini. Set it to `open` to restore Qwen.
+The PubMed keyword suggestions in the Extract dialog follow the same setting.
+There is no automatic fallback. The example schemas are searched
+with the embeddings of the same provider. The Extract
+dialog uses its own engine and model setting for the extraction itself.
+
+Deploy the matching API first. The client maps the configured
+`/api/openai/generate/`, `/api/openai/ask/` and `/api/openai/pubmed-keywords/` URLs to `/api/open/` routes
+on the same server. No Ollama address or API key belongs in the browser.

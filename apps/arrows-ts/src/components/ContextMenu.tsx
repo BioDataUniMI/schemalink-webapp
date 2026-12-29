@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { connect } from 'react-redux';
 import { Dispatch } from 'redux';
 import { ArrowsState } from '../reducers';
@@ -31,15 +31,22 @@ import {
 import {
   SpiresType,
   fromGraph,
+  toClassName,
   toRelationshipClassNameFactory,
   toYaml,
 } from '@neo4j-arrows/linkml';
 import { generate } from '@neo4j-arrows/api';
-import { importNodesAndRelationships, onSaveOntology } from '../actions/graph';
+import { importNodesAndRelationships, onSaveOntology, repositionNodes } from '../actions/graph';
 import { clearGraph } from '../actions/storage';
 import { nodeSeparation } from '../actions/import';
-import { Callback, defaultCallbackFactory, getReadableRelationshipNames } from './GptModal';
+import { Callback, ImportGraph, defaultCallbackFactory, getReadableRelationshipNames } from './GptModal';
 import { renameDiagram } from '../actions/diagramName';
+
+import { inspectSchema, CheckTarget } from '../utils/schemaChecks';
+import { SchemaCheckModal } from './SchemaCheckModal';
+import { Rearrangement, rearrange } from '../utils/rearrange';
+import { RearrangeModal } from './RearrangeModal';
+import { ImageInfo } from '@neo4j-arrows/graphics';
 
 enum Method {
   ADD = 'Add',
@@ -58,6 +65,7 @@ enum Action {
   CARDINALITY = 'Cardinality',
   DESCRIPTION = 'Description',
   EXAMPLE = 'Example',
+  GUIDELINES = 'Guidelines',
 }
 
 enum Selection {
@@ -77,6 +85,7 @@ interface ActionKind {
 }
 
 interface ContextMenuProps {
+  target: CheckTarget;
   open: boolean;
   x: number;
   y: number;
@@ -91,17 +100,20 @@ interface ContextMenuProps {
   onSaveOntology: (selection: EntitySelection, ontologies: Ontology[]) => void;
   openGtpExplanationModal: (explanation: string) => void;
   openGtpModal: (
-    callback: (text: string) => Promise<void>,
+    callback: Callback,
     startingPrompt?: string,
     operationName?: string
   ) => void;
   separation: number;
-  importNodesAndRelationships: (graph: Graph) => void;
+  cachedImages: Record<string, ImageInfo>;
+  repositionNodes: (nodes: Node[]) => void;
+  importNodesAndRelationships: ImportGraph;
   setDiagramName: (diagramName: string) => void;
   userData: { username?: string } | null;
 }
 
 const ContextMenu = ({
+  target,
   userData,
   clearGraph,
   diagramName,
@@ -117,10 +129,14 @@ const ContextMenu = ({
   nodes,
   relationships,
   separation,
+  cachedImages,
+  repositionNodes,
   x,
   y,
   setDiagramName,
 }: ContextMenuProps) => {
+  const [report, setReport] = useState<ReturnType<typeof inspectSchema> | null>(null);
+  const [rearrangement, setRearrangement] = useState<Rearrangement | null>();
   const [permissions, setPermissions] = useState<Record<string, { allowed: boolean; reason?: string }>>({});
 
   useEffect(() => {
@@ -138,7 +154,13 @@ const ContextMenu = ({
           FixClassOntology: {allowed: false, reason: "You must register to request intelligent operations."},
           FixRelationshipCardinality: {allowed: false, reason: "You must register to request intelligent operations."},
           OpenGPTDialog: {allowed: false, reason: "You must register to request intelligent operations."},
-          ReifyClass: {allowed: false, reason: "You must register to request intelligent operations."}
+          ReifyClass: {allowed: false, reason: "You must register to request intelligent operations."},
+          SuggestRelationships: {allowed: false, reason: "You must register to request intelligent operations."},
+          ExtractSuperclass: {allowed: false, reason: "You must register to request intelligent operations."},
+          GenerateClassGuidelines: {allowed: false, reason: "You must register to request intelligent operations."},
+          GenerateRelationshipGuidelines: {allowed: false, reason: "You must register to request intelligent operations."},
+          GenerateSubschemaGuidelines: {allowed: false, reason: "You must register to request intelligent operations."},
+          GenerateSchemaGuidelines: {allowed: false, reason: "You must register to request intelligent operations."}
         });
         return;
       }
@@ -245,6 +267,26 @@ const ContextMenu = ({
     );
   };
 
+  // These compare classes, so they need at least two of them selected
+  const classComparisons: ActionKind[] = [
+    {
+      action: Action.ASSOCIATION_RELATIONSHIP,
+      commandKind: CommandKind.SuggestRelationships,
+      label: 'Suggested relationships',
+    },
+    {
+      action: Action.CLASS,
+      commandKind: CommandKind.ExtractSuperclass,
+      label: 'Superclass from shared attributes',
+    },
+  ];
+
+  const extractionGuidelines = (commandKind: CommandKind): ActionKind => ({
+    action: Action.GUIDELINES,
+    commandKind,
+    label: 'Extraction guidelines',
+  });
+
   const selectionToActions: Record<
     Selection,
     Partial<Record<Method, ActionKind[]>>
@@ -281,6 +323,7 @@ const ContextMenu = ({
           commandKind: CommandKind.AddParentClass,
           label: 'Parent class',
         },
+        extractionGuidelines(CommandKind.GenerateClassGuidelines),
       ],
       [Method.ANNOTATE]: [
         {
@@ -357,6 +400,8 @@ const ContextMenu = ({
           commandKind: CommandKind.AddClassesSimilarToEntities,
           label: 'Classes similar to',
         },
+        ...classComparisons,
+        extractionGuidelines(CommandKind.GenerateSubschemaGuidelines),
       ],
       [Method.ANNOTATE]: [
         {
@@ -421,6 +466,8 @@ const ContextMenu = ({
           commandKind: CommandKind.AddClassesSimilarToEntities,
           label: 'Classes similar to',
         },
+        ...classComparisons,
+        extractionGuidelines(CommandKind.GenerateSubschemaGuidelines),
       ],
       [Method.ANNOTATE]: [
         {
@@ -480,6 +527,7 @@ const ContextMenu = ({
           commandKind: CommandKind.AddRelationshipAttributesDescription,
           label: 'Attributes description',
         },
+        extractionGuidelines(CommandKind.GenerateRelationshipGuidelines),
       ],
       [Method.ANNOTATE]: [
         {
@@ -541,16 +589,57 @@ const ContextMenu = ({
         },
       ],
     },
-    [Selection.ALL]: {},
-    [Selection.NONE]: {},
+    [Selection.ALL]: {
+      [Method.ADD]: [
+        ...classComparisons,
+        extractionGuidelines(CommandKind.GenerateSubschemaGuidelines),
+      ],
+    },
+    [Selection.NONE]: {
+      [Method.ADD]: [extractionGuidelines(CommandKind.GenerateSchemaGuidelines)],
+    },
   };
 
   const selectionType = whichSelection();
-  const entries = Object.entries(selectionToActions[selectionType]);
+  const entries = Object.entries(selectionToActions[selectionType]).map(
+    ([method, actions]): [string, ActionKind[]] => [
+      method,
+      actions.filter(
+        (action) => nodes.length > 1 || !classComparisons.includes(action)
+      ),
+    ]
+  );
   const toRelationshipClassName = toRelationshipClassNameFactory(graph.nodes);
+
+  const menuRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !menu) return;
+    menu.style.transform = '';
+    const bounds = menu.getBoundingClientRect();
+    const dx = Math.min(0, window.innerWidth - bounds.right - 8);
+    const dy = Math.min(0, window.innerHeight - bounds.bottom - 8);
+    menu.style.transform = `translate(${dx}px, ${dy}px)`;
+  }, [open, x, y, selectionType]);
+
+  if (report) {
+    return <SchemaCheckModal report={report} username={userData?.username} onClose={() => setReport(null)} />;
+  }
+
+  if (rearrangement !== undefined) {
+    return (
+      <RearrangeModal
+        rearrangement={rearrangement}
+        cachedImages={cachedImages}
+        onApply={({ after }) => repositionNodes(after.nodes)}
+        onClose={() => setRearrangement(undefined)}
+      />
+    );
+  }
 
   return open ? (
     <div
+      ref={menuRef}
       style={{
         position: 'absolute',
         top: y,
@@ -583,7 +672,7 @@ const ContextMenu = ({
                             const linkML = fromGraph(diagramName, graph, SpiresType.LINKML);
                             const startingPrompt = computePrompt({
                               kind: commandKind,
-                              nodes: nodes.map(({ caption }) => caption),
+                              nodes: nodes.map(({ caption }) => toClassName(caption)),
                               relationships: relationships.map(toRelationshipClassName),
                               fullSchema: toYaml(linkML),
                             } as any);
@@ -599,7 +688,7 @@ const ContextMenu = ({
               </Dropdown>
             ) : (
               <MenuItem
-                name={`${method}${actions[0].action ? actions[0].label || '' : ''}`}
+                name={`${method} ${actions[0].action ? actions[0].label || '' : ''}`}
                 style={{
                   color: permissions[CommandKind[actions[0].commandKind]]?.allowed ? 'inherit' : 'gray',
                 }}
@@ -614,7 +703,7 @@ const ContextMenu = ({
                     const linkML = fromGraph(diagramName, graph, SpiresType.LINKML);
                     const startingPrompt = computePrompt({
                       kind: actions[0].commandKind,
-                      nodes: nodes.map(({ caption }) => caption),
+                      nodes: nodes.map(({ caption }) => toClassName(caption)),
                       relationships: relationships.map(toRelationshipClassName),
                       fullSchema: toYaml(linkML),
                     } as any);
@@ -627,7 +716,25 @@ const ContextMenu = ({
             )
           )}
         <MenuItem
-          name={"Open GPT dialog"}
+          content="Detect inconsistencies"
+          title={target.kind === 'schema' ? 'Check the entire schema' : 'Check only this ' + target.kind}
+          onClick={() => {
+            setReport(inspectSchema(graph, target));
+            onClose();
+          }}
+        />
+        {target.kind === 'schema' && graph.nodes.length > 1 && (
+          <MenuItem
+            content="Rearrange diagram"
+            title="Move the classes so that they and their relationships are easier to read"
+            onClick={() => {
+              setRearrangement(rearrange(graph, cachedImages));
+              onClose();
+            }}
+          />
+        )}
+        <MenuItem
+          content="Custom instruction"
           style={{
             color: permissions["OpenGPTDialog"]?.allowed ? 'inherit' : 'gray',
           }}
@@ -676,6 +783,7 @@ const mapStateToProps = (state: ArrowsState) => {
         relationshipType !== RelationshipType.EXCLUSIVE_INHERITANCE
     ),
     separation: nodeSeparation(state),
+    cachedImages: state.cachedImages,
   };
 };
 
@@ -685,7 +793,7 @@ const mapDispatchToProps = (dispatch: Dispatch) => {
       dispatch(hideContextMenu());
     },
     openGtpModal: (
-      callback: (text: string) => Promise<void>,
+      callback: Callback,
       startingPrompt?: string,
       operationName?: string
     ) => {
@@ -694,14 +802,17 @@ const mapDispatchToProps = (dispatch: Dispatch) => {
     openGtpExplanationModal: (explanation: string) => {
       dispatch(showGptExplanationModal(explanation));
     },
-    importNodesAndRelationships: (graph: Graph) => {
-      dispatch(importNodesAndRelationships(graph) as any);
+    importNodesAndRelationships: (...args: Parameters<ImportGraph>) => {
+      dispatch(importNodesAndRelationships(...args) as any);
     },
     clearGraph: () => {
       clearGraph()(dispatch);
     },
     onSaveOntology: (selection: EntitySelection, ontologies: Ontology[]) =>
       onSaveOntology(selection, ontologies)(dispatch),
+    repositionNodes: (nodes: Node[]) => {
+      dispatch(repositionNodes(nodes));
+    },
     setDiagramName: (diagramName: string) => {
       dispatch(renameDiagram(diagramName));
     },

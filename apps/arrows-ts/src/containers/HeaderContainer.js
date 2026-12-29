@@ -108,8 +108,8 @@ const mapDispatchToProps = (dispatch, ownProps) => {
     onGenerateClick: (callback) => {
       dispatch(showGptModal(callback));
     },
-    importNodesAndRelationships: (graph) => {
-      dispatch(importNodesAndRelationships(graph));
+    importNodesAndRelationships: (graph, schemaProperties) => {
+      dispatch(importNodesAndRelationships(graph, schemaProperties));
     },
     clearGraph: () => {
       clearGraph()(dispatch);
