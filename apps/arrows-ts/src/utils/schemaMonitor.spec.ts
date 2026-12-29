@@ -109,6 +109,17 @@ describe('Schema monitor', () => {
         .toMatchObject({ severity: 'Note', forModel: false });
     });
 
+    it('offers to remove what is wrong without a model', () => {
+      const g = graph();
+      g.nodes[0] = { ...g.nodes[0], examples: ['Calvino', 'banana'] };
+      const [ontology, example] = found(g, [problem('a', 'unrelated_ontology', [], { values: ['go'] }), problem('a', 'wrong_example', [], { values: ['banana'] })]);
+      expect(ontology.fixes[0].apply(g).nodes[0].ontologies).toEqual([]);
+      expect(example.fixes[0]).toMatchObject({ label: 'Remove banana' });
+      expect(example.fixes[0].apply(g).nodes[0].examples).toEqual(['Calvino']);
+      const [repeated] = found(g, [problem('r', 'repeated_relationship', [], { kind: 'relationship' })]);
+      expect(repeated.fixes[0].apply(g).relationships.map(({ id }) => id)).toEqual(['i', 'u']);
+    });
+
     it('follows the entries when their ids change, and forgets those that changed or disappeared', () => {
       const problems = [problem('a', 'missing_parent', ['b'])];
       const renumbered = graph();

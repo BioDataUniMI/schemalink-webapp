@@ -108,6 +108,8 @@ export interface MonitorProblem {
   operations?: string[];
   // Ids of the other entries that it involves
   related?: string[];
+  // The ontologies, examples or attributes that it is about
+  values?: string[];
 }
 
 export interface CheckTargets {
@@ -177,7 +179,9 @@ export const generate = async (
   operation: string,
   classesNames: Node[],
   associationsNames: string[],
-  fullSchema: any
+  fullSchema: any,
+  // Quiet: the error has the message, instead of an alert
+  { signal, quiet = false }: { signal?: AbortSignal; quiet?: boolean } = {}
 ): Promise<string> => {
   const body = JSON.stringify({
     prompt,
@@ -193,12 +197,17 @@ export const generate = async (
       'Content-Type': 'application/json',
     },
     body,
+    signal,
   });
   // const response = await fetch(url, {
   //   body: prompt,
   //   method: 'POST',
   // });
 
+  if (!response.ok && quiet) {
+    const { error } = await response.json().catch(() => ({ error: undefined }));
+    throw new Error(typeof error === 'string' ? error : `Request failed with status ${response.status}`);
+  }
   if (!response.ok) {
     if (response.status === 409) {
       alert("OpenAI rate or fund limit exceeded. An email will be sent to the admin.");

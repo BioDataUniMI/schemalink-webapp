@@ -320,7 +320,7 @@ export const importPropertyGraphEdges = (
               predicateAnnotators?.includes(id.toLowerCase())
           );
 
-          index = edges.push({
+          index = nextRelationshipId + edges.push({
             relationshipType: RelationshipType.ASSOCIATION,
             fromId: fromNode.id,
             toId: toNode.id,

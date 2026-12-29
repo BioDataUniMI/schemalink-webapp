@@ -71,6 +71,29 @@ export const useIntelligentOperation = () => {
 };
 
 const COMPARISONS = [CommandKind.FixInconsistencies, CommandKind.MergeEquivalentClasses, CommandKind.SuggestRelationships];
+const EXPLAINED = [CommandKind.AddParentClass, CommandKind.AddClassAssociatedToClass, CommandKind.AddAttributesToClass];
+
+const selectedEntries = (graph: Graph, entity?: CheckTarget, related: string[] = []) => {
+  const involved = <T extends Entity>(entries: T[], kind: CheckTarget['kind']) =>
+    entries.filter(({ id }) => entity && entity.kind !== 'schema' && entity.kind === kind && [entity.id, ...related].includes(id));
+  return { nodes: involved(graph.nodes, 'class'), relationships: involved(graph.relationships, 'relationship') };
+};
+
+/** What to ask to solve a problem with one of its operations, and the entries that the operation is about. */
+export const solvingRequest = (graph: Graph, finding: Finding, kind: CommandKind) => {
+  const { entity, monitorKey, message } = finding;
+  // Only these operations are about more entries
+  const related = COMPARISONS.includes(kind) ? finding.related : undefined;
+  const { nodes, relationships } = selectedEntries(graph, entity, related);
+  if (kind === CommandKind.FixInconsistencies) {
+    return { prompt: correctionPrompt({ findings: [{ ...finding, forModel: true }] }), nodes, relationships, related };
+  }
+  // What the finding asks for, which the request of the menu leaves to the model
+  const hint = EXPLAINED.includes(kind) && message && monitorKey ? `\n\nThis is the reason of the request: ${message}` : '';
+  // This operation keeps what the current guidelines require, unless it knows what is wrong.
+  const problem = kind === CommandKind.GenerateSchemaGuidelines && monitorKey ? `\n\nReplace what causes this problem: ${message}` : '';
+  return { prompt: defaultPrompt(kind, graph, nodes, relationships) + hint + problem, nodes, relationships, related };
+};
 
 /** Start the operations that solve a problem of the schema. They resolve to why they cannot start, or to nothing. */
 export const useSolveFinding = () => {
@@ -83,32 +106,14 @@ export const useSolveFinding = () => {
     const denied = await operationDenied(store.getState().applicationDialogs.userData?.username, CommandKind[kind]);
     setStarting(false);
     if (denied) return denied;
-    const { nodes, relationships } = selected(entity, related);
+    const { nodes, relationships } = selectedEntries(getPresentGraph(store.getState()), entity, related);
     openOperation(kind, prompt, nodes, relationships);
     return '';
   };
 
-  const selected = (entity?: CheckTarget, related: string[] = []) => {
-    const graph = getPresentGraph(store.getState());
-    const involved = <T extends Entity>(entries: T[], kind: CheckTarget['kind']) =>
-      entries.filter(({ id }) => entity && entity.kind !== 'schema' && entity.kind === kind && [entity.id, ...related].includes(id));
-    return { nodes: involved(graph.nodes, 'class'), relationships: involved(graph.relationships, 'relationship') };
-  };
-
   const solve = (finding: Finding, kind: CommandKind) => {
-    const { entity, monitorKey, message } = finding;
-    // Only these operations are about more entries
-    const related = COMPARISONS.includes(kind) ? finding.related : undefined;
-    if (kind === CommandKind.FixInconsistencies) {
-      return start(kind, correctionPrompt({ findings: [{ ...finding, forModel: true }] }), entity, related);
-    }
-    const { nodes, relationships } = selected(entity, related);
-    // What the finding asks for, which the request of the menu leaves to the model
-    const hint = [CommandKind.AddParentClass, CommandKind.AddClassAssociatedToClass, CommandKind.AddAttributesToClass].includes(kind) && finding.message
-      && monitorKey ? `\n\nThis is the reason of the request: ${message}` : '';
-    // This operation keeps what the current guidelines require, unless it knows what is wrong.
-    const problem = kind === CommandKind.GenerateSchemaGuidelines && monitorKey ? `\n\nReplace what causes this problem: ${message}` : '';
-    return start(kind, defaultPrompt(kind, getPresentGraph(store.getState()), nodes, relationships) + hint + problem, entity, related);
+    const { prompt, related } = solvingRequest(getPresentGraph(store.getState()), finding, kind);
+    return start(kind, prompt, finding.entity, related);
   };
 
   return { start, solve, starting };

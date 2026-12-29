@@ -38,6 +38,8 @@ export interface Finding {
   forModel?: boolean;
   // Ids of the other entries of the same kind that it involves
   related?: string[];
+  // The ontologies, examples or attributes that it is about, if a model found it
+  values?: string[];
   // Intelligent operations on this entity that can solve it
   operations?: { kind: CommandKind; label: string }[];
   // The same finding for each field, if it is about more of them

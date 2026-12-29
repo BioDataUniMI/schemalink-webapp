@@ -5,7 +5,7 @@ import { operationDenied } from './intelligentOperations';
 import { CheckTarget, EntityTarget, Field, Finding, ancestorsOf, inherits, ontologyIds } from './schemaChecks';
 import { Concern, concernFindings, contentKey, describeProblem, meaningKey, toConcerns } from './schemaMeaning';
 import { fingerprint } from './fingerprint';
-import { ontologyId } from './schemaFixes';
+import { Fix, ontologyId, removeExamples, removeOntologies, removeRelationship } from './schemaFixes';
 import { MonitorResults, SchemaMemory, Verdict } from './schemaMemory';
 
 /** good: nothing to improve; improve: could be better; wrong: must be corrected; checking: not known yet. */
@@ -15,7 +15,7 @@ export type Status = 'good' | 'improve' | 'wrong' | 'checking';
 export type Verdicts = ReadonlyMap<string, Verdict>;
 
 // Increase it when the checks of the API change: the results that were saved before are not valid any more
-const VERSION = 1;
+const VERSION = 2;
 const BATCH = 25;
 // Comparing meanings takes more questions
 const MEANING_BATCH = 12;
@@ -123,6 +123,17 @@ const missingParts = (graph: Graph): Finding[] => {
   ];
 };
 
+/** The corrections that only remove what is wrong, which need no model. */
+const removals = (graph: Graph, { issue, entity, values = [] }: Finding): Fix[] => {
+  if (entity.kind === 'schema') return [];
+  const entry = [...(entity.kind === 'class' ? graph.nodes : graph.relationships)].find(({ id }) => id === entity.id);
+  if (!entry) return [];
+  if (issue === 'repeated_relationship' && 'fromId' in entry) return [removeRelationship(entry, 'Delete relationship')];
+  if (issue === 'unrelated_ontology' && values.length) return [removeOntologies(entry, values)];
+  if (issue === 'wrong_example' && values.length) return [removeExamples(entry, values)];
+  return [];
+};
+
 /** What the monitor reports, and the entries that the model has not checked yet. */
 export const monitorFindings = (
   graph: Graph, verdicts: Verdicts, concerns: Concern[] = [], ignored: ReadonlySet<string> = new Set()
@@ -147,7 +158,8 @@ export const monitorFindings = (
     if (!verdict) return [];
     return [{ ...describeProblem(verdict), subject, entity, fixes: [], forModel: entity.kind !== 'schema', monitorKey: ignoreKey }];
   });
-  const meanings = concernFindings(summary, concerns, (key) => ignored.has(key));
+  const meanings = concernFindings(summary, concerns, (key) => ignored.has(key))
+    .map((finding) => ({ ...finding, fixes: removals(graph, finding) }));
   return { findings: [...findings, ...meanings, ...missingParts(graph)], pending };
 };
 
@@ -199,6 +211,60 @@ export const useMonitorChoice = (username?: string) => {
     setChosen(on);
   };
   return { active: chosen && denied === '', denied, choose };
+};
+
+interface CheckOptions {
+  username: string;
+  ignored: ReadonlySet<string>;
+  signal: AbortSignal;
+  onComparing?: (comparing: boolean) => void;
+  // All the verdicts, including the new ones
+  onVerdicts: (verdicts: Verdicts) => void;
+  // Only what is new
+  onCompared: (keys: string[], concerns: Concern[]) => void;
+}
+
+/** Ask the model about the entries that it does not know yet. */
+export const runChecks = async (
+  summary: MonitorSummary, known: { verdicts: Verdicts; compared: ReadonlySet<string> },
+  { username, ignored, signal, onComparing, onVerdicts, onCompared }: CheckOptions
+) => {
+  const ask = (targets: Parameters<typeof monitorSchema>[2], meaning: boolean) =>
+    monitorSchema(username, summary, targets, meaning, import.meta.env.VITE_OPENAI_MONITOR_ENDPOINT, signal);
+  let { verdicts } = known;
+  const unknown = <T extends MonitoredClass | MonitoredRelationship>(entries: T[]) =>
+    entries.filter((entry) => !verdicts.has(contentKey(entry)) && !ignored.has(contentKey(entry)));
+  const classes = unknown(summary.classes);
+  const relationships = unknown(summary.relationships);
+  const texts = schemaTexts(summary).filter(({ key, ignoreKey }) => !verdicts.has(key) && !ignored.has(ignoreKey));
+  for (let start = 0; start < Math.max(classes.length, relationships.length, texts.length); start += BATCH) {
+    const targets = [classes, relationships].map((entries) => entries.slice(start, start + BATCH));
+    const textTargets = texts.slice(start, start + BATCH);
+    const problems = await ask({
+      classes: targets[0].map(({ id }) => id), relationships: targets[1].map(({ id }) => id), schema: textTargets.map(({ id }) => id),
+    }, false);
+    if (signal.aborted) return;
+    const next = new Map(verdicts);
+    targets.forEach((entries, index) => entries.forEach((entry) => {
+      const kind = index === 0 ? 'class' : 'relationship';
+      next.set(contentKey(entry), problems.find((problem) => problem.kind === kind && problem.id === entry.id) ?? null);
+    }));
+    textTargets.forEach(({ id, key }) =>
+      next.set(key, problems.find((problem) => problem.kind === 'schema' && problem.id === id) ?? null));
+    verdicts = next;
+    onVerdicts(next);
+  }
+  // Then how each entry fits the others, which takes longer
+  const targets = [summary.classes, summary.relationships].map((entries: (MonitoredClass | MonitoredRelationship)[]) =>
+    entries.filter((entry) => !known.compared.has(meaningKey(entry))));
+  onComparing?.(targets.some(({ length }) => length > 0));
+  for (let start = 0; start < Math.max(...targets.map(({ length }) => length)); start += MEANING_BATCH) {
+    const [some, links] = targets.map((entries) => entries.slice(start, start + MEANING_BATCH));
+    const problems = await ask({ classes: some.map(({ id }) => id), relationships: links.map(({ id }) => id) }, true);
+    if (signal.aborted) return;
+    onCompared([...some, ...links].map(meaningKey), toConcerns(problems, summary));
+  }
+  onComparing?.(false);
 };
 
 /** Ask the model about what changed, once the user has stopped editing. */
@@ -255,47 +321,18 @@ export const useSchemaMonitor = (graph: Graph, active: boolean, username: string
     if (!summary || !username || !ready) return;
     const controller = new AbortController();
     const check = async () => {
-      const unknown = <T extends MonitoredClass | MonitoredRelationship>(entries: T[]) =>
-        entries.filter((entry) => !known.current.has(contentKey(entry)) && !accepted.current.has(contentKey(entry)));
-      const classes = unknown(summary.classes);
-      const relationships = unknown(summary.relationships);
-      const texts = schemaTexts(summary).filter(({ key, ignoreKey }) => !known.current.has(key) && !accepted.current.has(ignoreKey));
       setError('');
-      for (let start = 0; start < Math.max(classes.length, relationships.length, texts.length); start += BATCH) {
-        const targets = [classes, relationships].map((entries) => entries.slice(start, start + BATCH));
-        const textTargets = texts.slice(start, start + BATCH);
-        const problems = await monitorSchema(username, summary, {
-          classes: targets[0].map(({ id }) => id), relationships: targets[1].map(({ id }) => id), schema: textTargets.map(({ id }) => id),
-        }, false, import.meta.env.VITE_OPENAI_MONITOR_ENDPOINT, controller.signal);
-        if (controller.signal.aborted) return;
-        const next = new Map(known.current);
-        targets.forEach((entries, index) => entries.forEach((entry) => {
-          const kind = index === 0 ? 'class' : 'relationship';
-          next.set(contentKey(entry), problems.find((problem) => problem.kind === kind && problem.id === entry.id) ?? null);
-        }));
-        textTargets.forEach(({ id, key }) =>
-          next.set(key, problems.find((problem) => problem.kind === 'schema' && problem.id === id) ?? null));
-        known.current = next;
-        setVerdicts(next);
-      }
-      await compare();
-    };
-    // Then how each entry fits the others, which takes longer
-    const compare = async () => {
-      const { classes, relationships } = summary;
-      const targets = [classes, relationships].map((entries: (MonitoredClass | MonitoredRelationship)[]) =>
-        entries.filter((entry) => !compared.current.has(meaningKey(entry))));
-      setComparing(targets.some(({ length }) => length > 0));
-      for (let start = 0; start < Math.max(...targets.map(({ length }) => length)); start += MEANING_BATCH) {
-        const [some, links] = targets.map((entries) => entries.slice(start, start + MEANING_BATCH));
-        const problems = await monitorSchema(username, summary, {
-          classes: some.map(({ id }) => id), relationships: links.map(({ id }) => id),
-        }, true, import.meta.env.VITE_OPENAI_MONITOR_ENDPOINT, controller.signal);
-        if (controller.signal.aborted) return;
-        [...some, ...links].forEach((entry) => compared.current.add(meaningKey(entry)));
-        setConcerns((current) => [...current, ...toConcerns(problems, summary)]);
-      }
-      setComparing(false);
+      await runChecks(summary, { verdicts: known.current, compared: compared.current }, {
+        username, ignored: accepted.current, signal: controller.signal, onComparing: setComparing,
+        onVerdicts: (next) => {
+          known.current = next;
+          setVerdicts(next);
+        },
+        onCompared: (keys, found) => {
+          keys.forEach((key) => compared.current.add(key));
+          setConcerns((current) => [...current, ...found]);
+        },
+      });
     };
     const timer = window.setTimeout(() => check().catch((reason) => {
       if (controller.signal.aborted) return;

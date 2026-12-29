@@ -58,6 +58,11 @@ export const removeOntologies = (entity: Entity, ids: string[]): Fix => ({
   })),
 });
 
+export const removeExamples = (entity: Entity, values: string[]): Fix => ({
+  label: `Remove ${values.join(', ')}`,
+  apply: update(entity, ({ examples }) => ({ examples: (examples ?? []).filter((example: string) => !values.includes(example.trim())) })),
+});
+
 export const keepIdentifier = (entity: Entity, name: string): Fix => ({
   label: `Keep ${name}`,
   apply: updateAttributes(entity, (key, attribute) => [key,

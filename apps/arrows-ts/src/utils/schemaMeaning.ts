@@ -135,7 +135,7 @@ export const concernFindings = (summary: MonitorSummary, concerns: Concern[], ig
     const described = describeProblem(problem);
     return [{
       ...described, subject: entryName(entry), entity: { kind: problem.kind, id: entry.id }, fixes: [],
-      related: others.map(({ id }) => id), forModel: described.severity !== 'Note', monitorKey: key,
+      related: others.map(({ id }) => id), values: problem.values ?? [], forModel: described.severity !== 'Note', monitorKey: key,
     }];
   });
 };

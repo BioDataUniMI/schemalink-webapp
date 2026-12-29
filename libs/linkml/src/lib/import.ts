@@ -290,7 +290,7 @@ export const importTriples = (
               ? (predicateIdAttr as Attribute).pattern ?? ''
               : '';
 
-          index = triples.push({
+          index = nextRelationshipId + triples.push({
             relationshipType: RelationshipType.ASSOCIATION,
             fromId: fromNode.id,
             toId: toNode.id,
@@ -361,7 +361,7 @@ export const importCompoundTypes = (
         );
 
         if (fromNodeIndex >= 0 && toNodeIndex >= 0) {
-          index = compoundTypes.push({
+          index = nextRelationshipId + compoundTypes.push({
             relationshipType: RelationshipType.ASSOCIATION,
             fromId: fromNodeIndex.toString(),
             toId: toNodeIndex.toString(),
