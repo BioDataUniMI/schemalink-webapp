@@ -10,7 +10,7 @@ export interface ExportLoss {
   where: string[];
 }
 
-const PG_TYPES: string[] = [BasicType.STRING, BasicType.INTEGER, BasicType.BOOLEAN, BasicType.FLOAT, BasicType.DATE];
+const PG_TYPES: string[] = [BasicType.STRING, BasicType.INTEGER, BasicType.BOOLEAN, BasicType.FLOAT, BasicType.DATE, BasicType.URIORCURIE];
 
 /**
  * What the exported text does not say, among what the schema contains. The conditions follow what each export
@@ -49,7 +49,8 @@ export const exportLosses = (graph: Graph, format: SchemaFormat): ExportLoss[] =
       lose(isOO && requiredType === RequiredType.REQUIRED, 'Required attributes', where);
       lose((isOO || (isPg && isRelationship)) && requiredType === RequiredType.IDENTIFIER, 'Identifiers', where);
       lose(attribute.unique && (!isPg || (isRelationship && requiredType !== RequiredType.IDENTIFIER)), 'Unique attributes', where);
-      lose(isPg && isRelationship && range && !PG_TYPES.includes(range), 'Types of relationship attributes other than string, integer, boolean, float and date', where);
+      lose(isPg && range === BasicType.URIORCURIE, 'URIORCURIE type (exported as STRING)', where);
+      lose(isPg && isRelationship && range && !PG_TYPES.includes(range), 'Types of relationship attributes other than string, integer, boolean, float, date and uriorcurie', where);
     });
     (entity.constraints ?? []).forEach((constraint) => {
       if (constraint.type === 'disjoint') return;

@@ -77,6 +77,21 @@ export const reverseRelationship = (graph: Graph, relationship: Relationship): F
   };
 };
 
+/** Give a relationship to another class. If it was of a subclass, the other subclasses inherit it and need it no longer. */
+export const moveRelationship = (graph: Graph, relationship: Relationship, end: 'fromId' | 'toId', target: Node): Fix => {
+  const { id, type } = relationship;
+  const [old, otherEnd] = [relationship[end], end === 'fromId' ? 'toId' as const : 'fromId' as const];
+  const inherited = isBelow(graph, old, target.id) ? new Set(graph.relationships.filter((r) => r.id !== id && !isInheritance(r) &&
+    nameKey(r.type) === nameKey(type) && r[otherEnd] === relationship[otherEnd] && isBelow(graph, r[end], target.id)).map((r) => r.id)) : new Set();
+  return {
+    label: `Move to ${target.caption}`,
+    apply: (current) => (current.nodes.some((node) => node.id === target.id) ? {
+      ...current,
+      relationships: current.relationships.filter((r) => !inherited.has(r.id)).map((r) => (r.id === id ? { ...r, [end]: target.id } : r)),
+    } : current),
+  };
+};
+
 /** Replace a class with another one that means the same, which gets what only the first has. */
 const mergeInto = (kept: Node, merged: Node): Fix => ({
   label: `Merge into ${kept.caption}`,

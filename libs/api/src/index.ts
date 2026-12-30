@@ -122,7 +122,7 @@ const findProblems = async (
   username: string,
   summary: MonitorSummary,
   { classes, relationships, schema = [] }: CheckTargets,
-  options: { meaning?: boolean },
+  options: { meaning?: boolean; structure?: boolean },
   url: string,
   signal?: AbortSignal
 ): Promise<MonitorProblem[]> => {
@@ -150,6 +150,10 @@ export const monitorSchema = (
 /** The concerns of the main model about what these entries mean. */
 export const reviewSchema = (username: string, summary: MonitorSummary, targets: CheckTargets, url: string) =>
   findProblems(username, summary, targets, {}, url);
+
+/** How the schema could be organized better: new superclasses and relationships of other classes. Without targets, all of it. */
+export const reviewStructure = (username: string, summary: MonitorSummary, targets: CheckTargets, url: string) =>
+  findProblems(username, summary, targets, { structure: true }, url);
 
 export interface ServerLoad {
   // idle: no model is in memory, so the first answer has to wait for it

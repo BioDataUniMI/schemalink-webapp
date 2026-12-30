@@ -70,8 +70,8 @@ export const useIntelligentOperation = () => {
   };
 };
 
-const COMPARISONS = [CommandKind.FixInconsistencies, CommandKind.MergeEquivalentClasses, CommandKind.SuggestRelationships];
-const EXPLAINED = [CommandKind.AddParentClass, CommandKind.AddClassAssociatedToClass, CommandKind.AddAttributesToClass];
+const COMPARISONS = [CommandKind.FixInconsistencies, CommandKind.MergeEquivalentClasses, CommandKind.SuggestRelationships, CommandKind.ExtractSuperclass];
+const EXPLAINED = [CommandKind.SuggestRelationships, CommandKind.AddParentClass, CommandKind.AddClassAssociatedToClass, CommandKind.AddAttributesToClass, CommandKind.ExtractSuperclass];
 
 export const selectedEntries = (graph: Graph, entity?: CheckTarget, related: string[] = []) => {
   const involved = <T extends Entity>(entries: T[], kind: CheckTarget['kind']) =>

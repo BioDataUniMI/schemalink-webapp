@@ -6,7 +6,7 @@ import { operationDenied } from './intelligentOperations';
 import { CheckTarget, EntityTarget, Field, Finding, ancestorsOf, inherits, ontologyIds } from './schemaChecks';
 import { Concern, concernFindings, contentKey, describeProblem, meaningKey, toConcerns } from './schemaMeaning';
 import { fingerprint } from './fingerprint';
-import { Fix, addParent, mergeClasses, ontologyId, removeExamples, removeOntologies, removeRelationship, reverseRelationship } from './schemaFixes';
+import { Fix, addParent, mergeClasses, moveRelationship, ontologyId, removeExamples, removeOntologies, removeRelationship, reverseRelationship } from './schemaFixes';
 import { MonitorResults, SchemaMemory, Verdict } from './schemaMemory';
 
 /** good: nothing to improve; improve: could be better; wrong: must be corrected; checking: not known yet. */
@@ -126,7 +126,7 @@ const missingParts = (graph: Graph, schemaName?: string): Finding[] => {
 };
 
 // Problems whose correction leaves nothing to a model
-const CERTAIN = new Set(['wrong_direction', 'repeated_relationship', 'same_meaning']);
+const CERTAIN = new Set(['wrong_direction', 'repeated_relationship', 'same_meaning', 'misplaced_relationship']);
 
 /** The corrections that need no model. */
 const certainFixes = (graph: Graph, { issue, entity, related = [], values = [] }: Finding): Fix[] => {
@@ -145,6 +145,12 @@ const certainFixes = (graph: Graph, { issue, entity, related = [], values = [] }
     const links = graph.relationships.filter((r) => inherits(r) && r.fromId === entry.id && (!related.length || related.includes(r.toId)));
     const parent = links.length === 1 && graph.nodes.find(({ id }) => id === links[0].toId);
     return parent ? [removeRelationship(links[0], `Not a kind of ${parent.caption}`)] : [];
+  }
+  if (issue === 'misplaced_relationship' && 'fromId' in entry) {
+    // Which end, and the name of the class
+    const [end, name] = values;
+    const target = graph.nodes.find(({ caption }) => clip(caption) === name);
+    return target ? [moveRelationship(graph, entry, end === 'subject' ? 'fromId' : 'toId', target)] : [];
   }
   if (issue === 'wrong_direction' && 'fromId' in entry) return [reverseRelationship(graph, entry)];
   if ((issue === 'repeated_relationship' || issue === 'implausible') && 'fromId' in entry) return [removeRelationship(entry, 'Delete relationship')];

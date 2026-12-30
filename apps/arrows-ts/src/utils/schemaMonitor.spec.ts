@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { CommandKind, Graph, License, Node, Point, Relationship, RelationshipType, RequiredType } from '@neo4j-arrows/model';
 import { Verdicts, entityKey, monitorFindings, schemaStatus, summarizeSchema } from './schemaMonitor';
+import { solvingRequest } from './intelligentOperations';
 import { fingerprint } from './fingerprint';
-import { contentKey, toConcerns } from './schemaMeaning';
+import { contentKey, joinConcerns, toConcerns } from './schemaMeaning';
 
 const ontologies = [{ id: 'go', name: 'GO', description: '', namespace: '', annotator: '' }];
 const properties = { name: { description: '', range: 'string', requiredType: RequiredType.OPTIONAL } };
@@ -183,6 +184,51 @@ describe('Schema monitor', () => {
       // A class is not the same as its ancestor: only a model can tell what to do
       g.relationships.push(link('5', 'a', 'b', inheritance));
       expect(found(g, [problem('a', 'same_meaning', ['b'])])[0]).toMatchObject({ fixes: [], forModel: true });
+    });
+
+    it('moves a relationship to the class that it is about, once for all its subclasses', () => {
+      const g: Graph = {
+        style: {}, nodes: [node('p', 'Person'), node('s', 'Student'), node('t', 'Teacher'), node('c', 'City')],
+        relationships: [link('1', 's', 'p', inheritance), link('2', 't', 'p', inheritance), link('3', 's', 'c', { type: 'lives in' }), link('4', 't', 'c', { type: 'lives in' }),
+          link('5', 't', 'c', { type: 'works in' })],
+      };
+      const [finding] = found(g, [problem('3', 'misplaced_relationship', [], { kind: 'relationship', values: ['subject', 'Person'] })]);
+      expect(finding).toMatchObject({ forModel: false, operations: [], fixes: [{ label: 'Move to Person' }] });
+      const moved = finding.fixes[0].apply(g);
+      expect(moved.relationships.map(({ id, fromId }) => [id, fromId])).toEqual([['1', 's'], ['2', 't'], ['3', 'p'], ['5', 't']]);
+      expect(finding.fixes[0].apply(moved)).toEqual(moved);
+      // To a class that is not above, only this one moves
+      const [other] = found(g, [problem('3', 'misplaced_relationship', [], { kind: 'relationship', values: ['object', 'Teacher'] })]);
+      expect(other.fixes[0].apply(g).relationships.map(({ id, toId }) => [id, toId])).toEqual([['1', 'p'], ['2', 'p'], ['3', 't'], ['4', 'c'], ['5', 'c']]);
+    });
+
+    it('does not correct the direction of a relationship to move', () => {
+      const about = (id: string, issue: string) => problem(id, issue, [], { kind: 'relationship' });
+      const [moved, others] = [[about('r', 'misplaced_relationship')], [about('r', 'wrong_direction'), about('r', 'unclear_name'), about('u', 'wrong_direction')]]
+        .map((problems) => problems.map((item) => ({ problem: item, content: '', name: '', related: [] })));
+      expect(joinConcerns(moved, others).map(({ problem: { id, issue } }) => `${id} ${issue}`)).toEqual(['r misplaced_relationship', 'r unclear_name', 'u wrong_direction']);
+    });
+
+    it('asks for a common parent of all the classes that need it', () => {
+      const [finding] = found(graph(), [problem('a', 'common_parent', ['b', 'n'], { operations: ['ExtractSuperclass'], reason: 'A class Work could be their parent.' })]);
+      expect(finding.operations).toEqual([{ kind: CommandKind.ExtractSuperclass, label: 'Create the parent class' }]);
+      const { nodes, prompt, related } = solvingRequest(graph(), finding, CommandKind.ExtractSuperclass);
+      expect(nodes.map(({ id }) => id)).toEqual(['a', 'b', 'n']);
+      expect(related).toEqual(['b', 'n']);
+      expect(prompt).toContain('A class Work could be their parent.');
+    });
+
+    it('offers to connect a separate part, until something connects it', () => {
+      const g: Graph = { style: {}, nodes: [node('g', 'Gene'), node('p', 'Protein'), node('d', 'Disease'), node('e', 'Illness')], relationships: [link('1', 'g', 'p'), link('2', 'e', 'd', inheritance)] };
+      const separate = problem('g', 'separate_part', ['d'], { operations: ['SuggestRelationships'], reason: 'Such as: Gene causes Disease.' });
+      const [finding] = found(g, [separate]);
+      expect(finding).toMatchObject({ severity: 'Warning', related: ['d'], operations: [{ kind: CommandKind.SuggestRelationships }] });
+      const { nodes, prompt } = solvingRequest(g, finding, CommandKind.SuggestRelationships);
+      expect(nodes.map(({ id }) => id)).toEqual(['g', 'd']);
+      expect(prompt).toContain('Gene causes Disease');
+      expect(found(g, [{ ...separate, status: 'note', operation: '', operations: [] }])[0]).toMatchObject({ severity: 'Note', operations: [], fixes: [] });
+      // Also through other classes
+      expect(found({ ...g, relationships: [...g.relationships, link('3', 'p', 'e')] }, [separate])).toEqual([]);
     });
 
     it('can also only remove what a model would correct', () => {

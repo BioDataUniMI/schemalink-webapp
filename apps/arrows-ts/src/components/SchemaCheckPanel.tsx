@@ -2,9 +2,9 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AiProgress } from './AiProgress';
 import { Button, Icon } from 'semantic-ui-react';
 import { CommandKind, Graph } from '@neo4j-arrows/model';
-import { reviewSchema } from '@neo4j-arrows/api';
+import { reviewSchema, reviewStructure } from '@neo4j-arrows/api';
 import { CheckTarget, Finding, Severity, correctionPrompt, inspectSchema } from '../utils/schemaChecks';
-import { Concern, concernFindings, toConcerns } from '../utils/schemaMeaning';
+import { Concern, concernFindings, joinConcerns, toConcerns } from '../utils/schemaMeaning';
 import { SchemaMemory } from '../utils/schemaMemory';
 import { summarizeSchema, withCertainFixes } from '../utils/schemaMonitor';
 import { Fix } from '../utils/schemaFixes';
@@ -98,6 +98,11 @@ export function SchemaCheckPanel({ report, graph, target, monitored, username, o
       }
       const schema = summarizeSchema(graph);
       const found: Concern[] = [];
+      // Meanwhile, how the entries are organized. Without it, the rest is still useful
+      const isAll = target.kind === 'schema';
+      const [someClasses, someLinks] = [classes, links].map((entries) => (isAll ? [] : entries.slice(0, REVIEW_BATCH).map(({ id }) => id)));
+      const organized = reviewStructure(username, schema, { classes: someClasses, relationships: someLinks }, import.meta.env.VITE_OPENAI_REVIEW_ENDPOINT)
+        .then((problems) => toConcerns(problems, schema), () => undefined);
       const parts = Math.ceil(Math.max(classes.length, links.length) / REVIEW_BATCH);
       for (let start = 0; start < Math.max(classes.length, links.length); start += REVIEW_BATCH) {
         setPart([start / REVIEW_BATCH + 1, parts]);
@@ -106,6 +111,10 @@ export function SchemaCheckPanel({ report, graph, target, monitored, username, o
           { classes: targets[0], relationships: targets[1] }, import.meta.env.VITE_OPENAI_REVIEW_ENDPOINT), schema));
       }
       setReview(found);
+      setPart([0, 0]);
+      const structure = await organized;
+      setReview(joinConcerns(structure ?? [], found));
+      if (!structure) setError('Could not check how the schema is organized. The rest of the review is complete.');
       if (!await recordOperation(username, operation)) setError('Review completed, but usage could not be recorded.');
     } catch {
       setError('Could not complete the semantic review. The structural checks are still available.');
@@ -191,7 +200,7 @@ export function SchemaCheckPanel({ report, graph, target, monitored, username, o
           <h4 style={{ margin: '10px 0 4px' }}>Semantic review</h4>
           {concerns.length
             ? <ul style={list}>{concerns.map((finding, index) => row(finding, index))}</ul>
-            : <p style={{ color: '#64748b' }}>{review.length ? 'Nothing left to review.' : 'The model found nothing to correct.'}</p>}
+            : !part && <p style={{ color: '#64748b' }}>{review.length ? 'Nothing left to review.' : 'The model found nothing to correct.'}</p>}
         </>}
         {target.kind === 'schema' && <PastDecisions memory={memory} outcomes={['ignored']} title="Ignored problems" />}
       </div>
@@ -199,14 +208,14 @@ export function SchemaCheckPanel({ report, graph, target, monitored, username, o
         <footer style={{ padding: '10px 14px', borderTop: '1px solid #e6e8eb' }}>
           {part && (
             <AiProgress key={part[0]} kind="review">
-              Reviewing what the schema means{part[1] > 1 ? `, part ${part[0]} of ${part[1]}` : ''}…
+              {part[0] ? `Reviewing what the schema means${part[1] > 1 ? `, part ${part[0]} of ${part[1]}` : ''}` : 'Looking at how the schema is organized'}…
             </AiProgress>
           )}
           {error && <p role="alert" style={{ color: '#b91c1c', marginBottom: 8 }}>{error}</p>}
           {username ? (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
               <Button size="tiny" loading={reviewing || starting} disabled={loading} onClick={checkMeaning} style={{ margin: 0 }}
-                title="Look for contradictions and gaps in what the schema means, with an operation to solve each one. Uses one intelligent operation."
+                title="Look for contradictions and gaps in what the schema means, and for classes and relationships to reorganize, with an operation to solve each one. Uses one intelligent operation."
                 content={review ? 'Review again' : 'Review with AI'} />
               <Button size="tiny" primary icon="magic" content="Fix with AI" disabled={loading || !corrections} style={{ margin: 0 }}
                 title={corrections

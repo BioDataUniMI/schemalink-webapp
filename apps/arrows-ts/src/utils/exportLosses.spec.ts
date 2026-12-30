@@ -40,6 +40,8 @@ const CASES: [string, (g: Plain) => void, string, SchemaFormat[]][] = [
   ['equality with another attribute', on('class', { constraints: [{ on: 'p', type: 'equal', target: 'Ward.p' }] }), 'Value constraints', LINKMLS],
   ['comparison with another attribute', on('class', { constraints: [{ on: 'p', type: 'less_than', target: 'Ward.p' }] }), 'Value constraints', [PG_SCHEMA, ...LINKMLS]],
   ['attribute description', attributeOf('class', { description: 'What it is.' }), 'Attribute descriptions', [PG_SCHEMA]],
+  ...['class', 'relationship'].map((kind): typeof CASES[number] =>
+    [`${kind} attribute with a URI`, attributeOf(kind, { range: 'uriorcurie' }), 'URIORCURIE type (exported as STRING)', [PG_SCHEMA]]),
   ['list', attributeOf('class', { collectionType: 'list' }), 'Lists, sets and arrays', [PG_SCHEMA, LINKML_OO]],
   ['set', attributeOf('class', { collectionType: 'set' }), 'Lists, sets and arrays', [PG_SCHEMA, LINKML_OO]],
   ['array', attributeOf('class', { collectionType: 'array', dimensions: 3 }), 'Lists, sets and arrays', [PG_SCHEMA, LINKML_OO]],

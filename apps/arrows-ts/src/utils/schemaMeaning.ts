@@ -14,6 +14,9 @@ export const ISSUE_TITLES: Record<string, string> = {
   hidden_relationship: 'An attribute could be a relationship',
   wrong_parent: 'The parent class does not fit',
   missing_parent: 'An inheritance is missing',
+  common_parent: 'These classes need a common parent',
+  misplaced_relationship: 'The relationship belongs to another class',
+  separate_part: 'A part of the schema is separate',
   same_meaning: 'Two classes mean the same',
   single_instance: 'This is not a category',
   only_a_value: 'This could be an attribute',
@@ -31,7 +34,7 @@ export const ISSUE_TITLES: Record<string, string> = {
 };
 
 const ISSUE_FIELDS: Record<string, Field> = {
-  unclear_name: 'name', wrong_direction: 'name', implausible: 'name',
+  unclear_name: 'name', wrong_direction: 'name', implausible: 'name', misplaced_relationship: 'name',
   wrong_description: 'description', vague_description: 'description',
   misplaced_attribute: 'attributes', wrong_attribute_type: 'attributes', missing_attribute: 'attributes', hidden_relationship: 'attributes',
   unrelated_ontology: 'ontologies', wrong_example: 'examples', wrong_cardinality: 'cardinality',
@@ -48,6 +51,7 @@ const OPERATION_LABELS: Partial<Record<keyof typeof CommandKind, string>> = {
   AddParentClass: 'Add a parent class',
   AddClassAssociatedToClass: 'Add a linked class',
   MergeEquivalentClasses: 'Merge the classes',
+  ExtractSuperclass: 'Create the parent class',
   SuggestRelationships: 'Suggest relationships',
   FixRelationshipName: 'Suggest a name',
   FixRelationshipDescription: 'Rewrite the description',
@@ -60,7 +64,7 @@ const OPERATION_LABELS: Partial<Record<keyof typeof CommandKind, string>> = {
 // What the general correction does for each problem
 const CORRECTION_LABELS: Record<string, string> = {
   misplaced_attribute: 'Move the attribute', hidden_relationship: 'Turn it into a relationship', only_a_value: 'Turn it into an attribute',
-  wrong_parent: 'Correct the parent', implausible: 'Correct the relationship',
+  wrong_parent: 'Correct the parent', implausible: 'Correct the relationship', common_parent: 'Create the parent class',
 };
 
 /** The general correction only if no operation is made for the problem. */
@@ -125,12 +129,37 @@ export const toConcerns = (problems: MonitorProblem[], summary: MonitorSummary):
     }] : [];
   });
 
+/** A relationship to move does not need another correction of its ends, nor a class two suggestions of the same parent. */
+export const joinConcerns = (structure: Concern[], found: Concern[]): Concern[] => {
+  const moved = new Set(structure.filter(({ problem }) => problem.issue === 'misplaced_relationship').map(({ problem }) => problem.id));
+  const isSame = ({ problem: { issue, id, related } }: Concern) => issue === 'missing_parent' && structure.some(({ problem }) =>
+    problem.issue === issue && problem.id === id && problem.related?.[0] === related?.[0]);
+  return [...structure, ...found.filter((concern) => {
+    const { issue, id } = concern.problem;
+    return !isSame(concern) && !(['wrong_direction', 'implausible'].includes(issue) && moved.has(id));
+  })];
+};
+
 /** Two classes that mean the same are the same concern from both sides. */
 export const concernKey = ({ problem: { kind, issue, reason }, name, related }: Concern) =>
-  fingerprint(JSON.stringify(['meaning', kind, issue, ...(issue === 'same_meaning' ? [name, ...related].sort() : [name, ...related, reason])]));
+  fingerprint(JSON.stringify(['meaning', kind, issue, ...(['same_meaning', 'separate_part'].includes(issue) ? [name, ...related].sort() : [name, ...related, reason])]));
 
 const linked = ({ relationships }: MonitorSummary, a: string, b: string) => relationships.some(({ subject, object }) =>
   (subject === a && object === b) || (subject === b && object === a));
+
+/** Whether relationships and inheritance lead from a class to another one. */
+const isConnected = ({ classes, relationships }: MonitorSummary, from: string, to: string) => {
+  const links = [...relationships.map(({ subject, object }) => [subject, object]), ...classes.flatMap(({ name, parents }) => parents.map((parent) => [name, parent]))];
+  const near = new Map<string, string[]>();
+  links.forEach(([a, b]) => {
+    near.set(a, [...(near.get(a) ?? []), b]);
+    near.set(b, [...(near.get(b) ?? []), a]);
+  });
+  const seen = new Set([from]);
+  // The set grows while it is read
+  for (const name of seen) near.get(name)?.forEach((other) => seen.add(other));
+  return seen.has(to);
+};
 
 /** The concerns that still hold: none of their entries has changed or disappeared. */
 export const concernFindings = (summary: MonitorSummary, concerns: Concern[], ignored: (key: string) => boolean): Finding[] => {
@@ -147,6 +176,7 @@ export const concernFindings = (summary: MonitorSummary, concerns: Concern[], ig
     const others = related.flatMap((name) => entries.find((item) => item.id !== entry?.id && entryName(item) === name) ?? []);
     if (!entry || others.length < related.length) return [];
     if (problem.issue === 'missing_relationship' && related.some((name) => linked(summary, entryName(entry), name))) return [];
+    if (problem.issue === 'separate_part' && related.some((name) => isConnected(summary, entryName(entry), name))) return [];
     seen.add(key);
     const described = describeProblem(problem);
     return [{
