@@ -592,7 +592,7 @@ classes:
   },
   {
     name: 'miRNA-KG',
-    description: 'Gene · miRNA · Disease · GO — matches the Bio-Viber miRNA-KG schema',
+    description: 'Gene · miRNA · Disease · GO — matches the KG-viber miRNA-KG schema',
     icon: '🔬',
     yaml: `id: https://schemalink.biodata.di.unimi.it/mirna_kg_schema
 
@@ -603,7 +603,7 @@ title: miRNA-KG
 
 description: >-
   Schema for extracting gene, miRNA, disease, and GO term associations that
-  match Bio-Viber's miRNA-KG knowledge graph schema.
+  match KG-viber's miRNA-KG knowledge graph schema.
 
 general_relation_annotation_rules: >-
   Only extract relationships explicitly stated in the text.
@@ -914,7 +914,7 @@ classes:
   },
   {
     name: 'PKT-KG',
-    description: 'Protein · Chemical · Gene · Disease · Pathway · GO · Anatomy · Cell — matches the Bio-Viber PKT-KG schema',
+    description: 'Protein · Chemical · Gene · Disease · Pathway · GO · Anatomy · Cell — matches the KG-viber PKT-KG schema',
     icon: '⚗️',
     yaml: `id: https://schemalink.biodata.di.unimi.it/pkt_kg_schema
 
@@ -925,7 +925,7 @@ title: PKT-KG
 
 description: >-
   Schema for extracting protein, chemical, gene, disease, and pathway
-  associations that match Bio-Viber's PKT-KG knowledge graph schema.
+  associations that match KG-viber's PKT-KG knowledge graph schema.
 
 general_relation_annotation_rules: >-
   Only extract relationships explicitly stated in the text.
@@ -1441,7 +1441,7 @@ classes:
   },
   {
     name: 'Hetionet',
-    description: 'Compound · Gene · Disease · Anatomy · Symptom · Pathway — matches the Bio-Viber Hetionet schema',
+    description: 'Compound · Gene · Disease · Anatomy · Symptom · Pathway — matches the KG-viber Hetionet schema',
     icon: '🩺',
     yaml: `id: https://schemalink.biodata.di.unimi.it/hetionet_schema
 
@@ -1452,7 +1452,7 @@ title: Hetionet
 
 description: >-
   Schema for extracting compound, gene, disease, and anatomy associations
-  that match Bio-Viber's Hetionet knowledge graph schema.
+  that match KG-viber's Hetionet knowledge graph schema.
 
 general_relation_annotation_rules: >-
   Only extract relationships explicitly stated in the text.
@@ -2004,7 +2004,7 @@ classes:
   },
   {
     name: 'PrimeKG',
-    description: 'Drug · Disease · Gene/protein · Exposure · Phenotype · GO — matches the Bio-Viber PrimeKG schema',
+    description: 'Drug · Disease · Gene/protein · Exposure · Phenotype · GO — matches the KG-viber PrimeKG schema',
     icon: '🧪',
     yaml: `id: https://schemalink.biodata.di.unimi.it/primekg_schema
 
@@ -2015,7 +2015,7 @@ title: PrimeKG
 
 description: >-
   Schema for extracting drug, disease, gene/protein, exposure, and phenotype
-  associations that match Bio-Viber's PrimeKG knowledge graph schema.
+  associations that match KG-viber's PrimeKG knowledge graph schema.
 
 general_relation_annotation_rules: >-
   Only extract relationships explicitly stated in the text.
@@ -2578,7 +2578,7 @@ classes:
   },
   {
     name: 'OptimusKG',
-    description: 'Drug · Gene · Disease · Phenotype · Exposure · GO — matches the Bio-Viber OptimusKG schema',
+    description: 'Drug · Gene · Disease · Phenotype · Exposure · GO — matches the KG-viber OptimusKG schema',
     icon: '🦠',
     yaml: `id: https://schemalink.biodata.di.unimi.it/optimuskg_schema
 
@@ -2589,7 +2589,7 @@ title: OptimusKG
 
 description: >-
   Schema for extracting drug, gene, disease, and phenotype associations
-  that match Bio-Viber's OptimusKG knowledge graph schema.
+  that match KG-viber's OptimusKG knowledge graph schema.
 
 general_relation_annotation_rules: >-
   Only extract relationships explicitly stated in the text.
@@ -3179,7 +3179,7 @@ classes:
   },
   {
     name: 'SustainGraph',
-    description: 'Indicator · Goal · Target · NDC · CSR · Area — matches the Bio-Viber SustainGraph schema',
+    description: 'Indicator · Goal · Target · NDC · CSR · Area — matches the KG-viber SustainGraph schema',
     icon: '🌍',
     yaml: `id: https://schemalink.biodata.di.unimi.it/sustaingraph_schema
 
@@ -3191,7 +3191,7 @@ title: SustainGraph
 description: >-
   Schema for extracting sustainability facts (SDG indicators, goals and targets,
   NDC commitments, EU country specific recommendations and geographic areas)
-  that match Bio-Viber's SustainGraph knowledge graph schema.
+  that match KG-viber's SustainGraph knowledge graph schema.
 
 general_relation_annotation_rules: >-
   Only extract relationships explicitly stated in the text.

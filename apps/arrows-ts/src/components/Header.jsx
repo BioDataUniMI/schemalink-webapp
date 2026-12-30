@@ -2763,8 +2763,10 @@ class Header extends PureComponent {
                                 const id = rnacentralId(v);
                                 return id ? { label, id } : withHsaPrefix(label);
                               }
-                              // Ungrounded mentions (e.g. SustainGraph, which has no ontologies) go as their label.
-                              return v.id || label || JSON.stringify(v);
+                              // Grounded: send the id together with the words used in the text, so KG-viber
+                              // can highlight them. Ungrounded mentions (e.g. SustainGraph) go as their label.
+                              if (v.id) return label ? { label, id: v.id } : v.id;
+                              return label || JSON.stringify(v);
                             };
                             const toBioViberPredicate = p => (typeof p === 'object' && p !== null ? (p.id || JSON.stringify(p)) : String(p ?? ''));
 
@@ -2801,7 +2803,7 @@ class Header extends PureComponent {
                                   body: JSON.stringify(payload),
                                 });
                                 const data = await res.json().catch(() => ({}));
-                                if (!res.ok) throw new Error(data.error || `Bio-Viber returned ${res.status}`);
+                                if (!res.ok) throw new Error(data.error || `KG-viber returned ${res.status}`);
                                 // open_url carries a one-time token, so the tab gets exactly this delivery
                                 const openUrl = data.open_url || 'https://bio-viber.biodata.di.unimi.it/homePage';
                                 if (bioViberTab) {
@@ -2877,7 +2879,7 @@ class Header extends PureComponent {
                               );
                             })}
 
-                                {/* ── Bio-Viber: KG compliance + send ── */}
+                                {/* ── KG-viber: KG compliance + send ── */}
                                 {hasCompliantRelations && (
                                 <div style={{ marginTop: '8px', paddingTop: '16px', borderTop: '1px solid #e2e8f0' }}>
                                   <div style={{ fontSize: '14px', fontWeight: 600, color: '#0f172a', marginBottom: '4px' }}>
@@ -2938,7 +2940,7 @@ class Header extends PureComponent {
                                       disabled={!selectedKGUsable}
                                       loading={this.state.bioViberSending}
                                       onClick={sendToBioViber}
-                                      content="Send to Bio-Viber"
+                                      content="Send to KG-viber"
                                     />
                                   </div>
                                   {this.state.bioViberError && (
