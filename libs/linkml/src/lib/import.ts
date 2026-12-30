@@ -10,6 +10,7 @@ import {
 import { EnumType } from '@neo4j-arrows/model';
 import { normalizeOntologyToken } from './ontologies';
 import { algorithmicRulesToPatternDefinition } from './patterns';
+import { readPredicate } from './terms';
 import { importRange } from './ranges';
 
 interface ImportNodesReturnType {
@@ -284,19 +285,13 @@ export const importTriples = (
               predicateAnnotators?.includes(id.toLowerCase())
           );
 
-          const predicateIdAttr = predicate?.attributes?.['id'];
-          const predicateType =
-            predicateIdAttr && typeof predicateIdAttr !== 'string' && 'pattern' in predicateIdAttr
-              ? (predicateIdAttr as Attribute).pattern ?? ''
-              : '';
-
           index = nextRelationshipId + triples.push({
             relationshipType: RelationshipType.ASSOCIATION,
             fromId: fromNode.id,
             toId: toNode.id,
             properties: attributesToProperties(attributes, classes, enumNameToEnumType),
             entityType: 'relationship',
-            type: predicateType,
+            ...readPredicate(predicate?.attributes?.['id']),
             id: index.toString(),
             source_minimum_cardinality,
             source_maximum_cardinality,

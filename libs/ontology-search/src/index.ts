@@ -97,3 +97,23 @@ export const ontologiesByIdsWithOptions = async (
     ? (data as Ontology[])
     : ((data as CacheResponse).ontologies ?? []);
 };
+
+const TERM_IDS_TIMEOUT = 20000;
+
+// Returns the identifier of the term that each relation is named after (e.g. RO:0003303), or null
+export const termIds = async (
+  relations: { name: string; ontologies: string[] }[]
+): Promise<(string | null)[]> => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TERM_IDS_TIMEOUT);
+  try {
+    return await fetchJson(import.meta.env['VITE_ONTOLOGIES_TERM_IDS_ENDPOINT'], {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ relations }),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+};

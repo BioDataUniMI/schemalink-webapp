@@ -7,13 +7,15 @@ import { downloadFile } from '../utils/downloadFile';
 interface ExportLinkMLPanelProps {
   diagramName: string;
   linkMLString: string;
+  loading: boolean;
+  missingTerms: string[];
   /** Runs the download, after the user has seen what it leaves out. */
   onExport: (download: () => void) => void;
 }
 
 class ExportLinkMLPanel extends Component<ExportLinkMLPanelProps> {
   render() {
-    const { diagramName, linkMLString, onExport } = this.props;
+    const { diagramName, linkMLString, loading, missingTerms, onExport } = this.props;
     const handleDownloadPydantic = async () => {
       const blob = await genPydantic(
         linkMLString,
@@ -32,16 +34,23 @@ class ExportLinkMLPanel extends Component<ExportLinkMLPanelProps> {
           <button
             type="button"
             className="ui button"
+            disabled={loading}
             onClick={() => onExport(() => downloadFile(dataUrl, diagramName + '.yaml'))}
           >
             <Icon name="download" />
             Download
           </button>
-          <button type="button" className="ui button" onClick={() => onExport(handleDownloadPydantic)}>
+          <button type="button" className="ui button"
+            disabled={loading} onClick={() => onExport(handleDownloadPydantic)}>
             <Icon name="download" />
             Download Pydantic
           </button>
         </Form.Field>
+        {missingTerms.length > 0 && (
+          <p style={{ color: '#64748b' }}>
+            No term ID was found in the selected ontologies for: {missingTerms.join(', ')}.
+          </p>
+        )}
         <TextArea
           style={{
             height: 500,

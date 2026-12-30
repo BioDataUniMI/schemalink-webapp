@@ -6,6 +6,7 @@ import ExportJsonPanel from './ExportJsonPanel';
 import ExportLinkMLPanel from './ExportLinkMLPanel';
 import ExportPgSchemaPanel from './ExportPgSchemaPanel';
 import ExportLossesModal from './ExportLossesModal';
+import { needsTerms, withOntologyTerms } from '../utils/ontologyTerms';
 import { ExportLoss, PG_SCHEMA, SchemaFormat, exportLosses } from '../utils/exportLosses';
 import {
   loadFavoriteExportTab,
@@ -16,6 +17,10 @@ import { fromGraph, SpiresType, toYaml } from '@neo4j-arrows/linkml';
 import { Graph } from '@neo4j-arrows/model';
 import { ImageInfo } from '@neo4j-arrows/graphics';
 import { exportLinkMLOO, exportPgSchema } from '@neo4j-arrows/api';
+
+const LOADING = 'Loading...';
+// The formats that write the terms of the relationships
+const WITH_TERMS = [SpiresType.LINKML, SpiresType.LINKML_PG, SpiresType.RE];
 
 interface ExportModalProps {
   cachedImages: Record<string, ImageInfo>;
@@ -28,6 +33,8 @@ interface ExportModalState {
   activeIndex: number;
   linkMLCache: Record<string, string>; // Cache LinkML strings by SpiresType
   pgSchemaString: string;
+  // Relationships whose name is not a term of their ontologies
+  missingTerms: string[];
   // A download that waits for the user, because it leaves something out
   pending?: { format: SchemaFormat; losses: ExportLoss[]; download: () => void };
 }
@@ -40,6 +47,7 @@ class ExportModal extends Component<ExportModalProps, ExportModalState> {
       activeIndex: loadFavoriteExportTab() || 5,
       linkMLCache: {},
       pgSchemaString: 'Loading...',
+      missingTerms: [],
     };
   }
 
@@ -95,12 +103,19 @@ class ExportModal extends Component<ExportModalProps, ExportModalState> {
   generateLinkML = async () => {
     const cache: Record<string, string> = {};
     const spiresTypes = Object.values(SpiresType);
+    let { graph } = this.props;
+    if (needsTerms(graph)) {
+      this.setState({ linkMLCache: Object.fromEntries(spiresTypes.map((type) => [type, LOADING])) });
+      const found = await withOntologyTerms(graph);
+      graph = found.graph;
+      this.setState({ missingTerms: found.missing });
+    }
     
     for (const spiresType of spiresTypes) {
       try {
         if (spiresType === SpiresType.LINKML_OO) {
           // Use API for LinkML OO export
-          cache[spiresType] = 'Loading...';
+          cache[spiresType] = LOADING;
           this.setState({ linkMLCache: { ...cache } });
           
           const graphJson = this.buildGraphJson();
@@ -110,7 +125,7 @@ class ExportModal extends Component<ExportModalProps, ExportModalState> {
           // Use client-side generation for other types
           const linkML = fromGraph(
             this.props.diagramName,
-            this.props.graph,
+            graph,
             spiresType
           );
           cache[spiresType] = toYaml(linkML);
@@ -295,6 +310,8 @@ class ExportModal extends Component<ExportModalProps, ExportModalState> {
                 <ExportLinkMLPanel
                   linkMLString={linkMLString}
                   onExport={this.exportAs(spiresType)}
+                  loading={linkMLString === LOADING}
+                  missingTerms={WITH_TERMS.includes(spiresType) ? this.state.missingTerms : []}
                   diagramName={this.props.diagramName}
                 />
               </Tab.Pane>

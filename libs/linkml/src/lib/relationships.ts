@@ -3,8 +3,9 @@ import { toAnnotators } from './ontologies';
 import { Attribute, LinkMLClass, SpiresCoreClasses } from './types';
 import { toClassName } from './naming';
 import { propertiesToAttributes } from './entities';
-import { camelCase, startCase } from 'lodash';
+import { startCase } from 'lodash';
 import { patternDefinitionToAlgorithmicRules } from './patterns';
+import { predicateIdentifier } from './terms';
 
 export const guidelinesToAnnotations = (relationship: any): { annotation_rules?: string } => {
   const rules =
@@ -128,9 +129,7 @@ export const relationshipToPredicateClass = (
       },
       ...(relationship.type
         ? {
-            id: {
-              pattern: relationship.type,
-            },
+            id: predicateIdentifier(relationship),
           }
         : {}),
     },
@@ -146,9 +145,11 @@ export const relationshipToPredicateClass = (
   };
 };
 
-function title(str: string): string {
-  return str.replace(/\b\w/g, (char) => char.toUpperCase());
-}
+/** The class that defines the predicate of a relationship in LinkML PG. The relationship inherits from it. */
+export const toEdgeClassName = ({ type }: Relationship, fromNode?: Node, toNode?: Node): string => {
+  const words = (caption = '') => startCase(caption).replace(/\s/g, '');
+  return `${words(fromNode?.caption)}${type ? toClassName(type) : ''}${words(toNode?.caption)}Edge`;
+};
 
 export const relationshipToRelationshipClassPG = (
   relationship: Relationship,
@@ -189,7 +190,7 @@ export const relationshipToRelationshipClassPG = (
   }.`;
 
   return {
-    is_a: fromNode && toNode ? title(camelCase(title(fromNode.caption) + title(relationship.type) + title(toNode.caption) + 'Edge')).replace(/\s/g, "") : SpiresCoreClasses.Edge,
+    is_a: fromNode && toNode ? toEdgeClassName(relationship, fromNode, toNode) : SpiresCoreClasses.Edge,
     description:
       relationship.description != null && relationship.description !== ''
         ? relationship.description

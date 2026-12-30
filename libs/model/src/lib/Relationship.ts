@@ -25,6 +25,8 @@ const sanitizeCardinalityMax = (value: any): CardinalityMax => {
 
 export interface Relationship extends Entity {
   type: string;
+  // The ontology term with this name, such as RO:0003303. It holds only while the relationship has the same name.
+  term?: { id: string; label: string };
   relationshipType: RelationshipType;
   fromId: Id;
   toId: Id;

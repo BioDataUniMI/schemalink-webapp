@@ -7,7 +7,7 @@ import { groupByName } from '../utils/recentSchemas';
 import { ServerLoad } from './ServerLoad';
 import { AiProgress } from './AiProgress';
 import { sanitizeInternalGraph } from '../utils/sanitizeGraph';
-import { fromGraph, SpiresType, toYaml } from '@neo4j-arrows/linkml';
+import { fromGraph, SpiresType, toEngineSchema, toYaml } from '@neo4j-arrows/linkml';
 import yaml from 'js-yaml';
 import { suggestPubmedKeywords } from '@neo4j-arrows/api';
 import { buildPubmedQuery, summarizeSchema } from '../utils/pubmedKeywords';
@@ -615,7 +615,7 @@ class Header extends PureComponent {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           username,
-          schema: extractSchema,
+          schema: toEngineSchema(extractSchema, toYaml),
           text: extractText,
           add_dependencies: true,
           add_guidelines: true,

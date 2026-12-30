@@ -10,6 +10,7 @@ import {
 import { EnumType } from '@neo4j-arrows/model';
 import { normalizeOntologyToken } from './ontologies';
 import { algorithmicRulesToPatternDefinition } from './patterns';
+import { readPredicate } from './terms';
 import { importRange } from './ranges';
 
 interface ImportNodesReturnType {
@@ -285,7 +286,8 @@ export const importPropertyGraphEdges = (
             slot_usage['object'].maximum_cardinality ?? 'N';
 
           const parentEdgeClass = is_a ? classes[is_a] : undefined;
-          const predicate = parentEdgeClass?.['slot_usage']?.['predicate']?.equals_string ?? slot_usage['predicate']?.pattern ?? slot_usage['predicate']?.equals_string ?? '';
+          const parentPredicate = parentEdgeClass?.['slot_usage']?.['predicate'];
+          const predicate = readPredicate(parentPredicate?.equals_string ? parentPredicate : slot_usage['predicate']);
 
           const attributes: Record<string, Attribute> = {};
 
@@ -332,7 +334,7 @@ export const importPropertyGraphEdges = (
                 )
               : {},
             entityType: 'relationship',
-            type: predicate || '',
+            ...predicate,
             id: index.toString(),
             source_minimum_cardinality,
             source_maximum_cardinality,

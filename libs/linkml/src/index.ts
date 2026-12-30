@@ -30,6 +30,7 @@ import {
 import { camelCase, snakeCase, startCase } from 'lodash';
 import {
   guidelinesToAnnotations,
+  toEdgeClassName,
   relationshipToRelationshipClass,
   relationshipToRelationshipClassPG,
   relationshipToPredicateClass,
@@ -39,6 +40,7 @@ import { nodeToClass, nodeToClassPG } from './lib/nodes';
 import { toAnnotators, toPrefixes } from './lib/ontologies';
 import { dump } from 'js-yaml';
 import { patternDefinitionToAlgorithmicRules } from './lib/patterns';
+import { predicateIdentifier } from './lib/terms';
 import { importCompoundTypes, importNodes, importTriples } from './lib/import';
 import { importPropertyGraphNodes, importPropertyGraphEdges } from './lib/importPG';
 
@@ -47,6 +49,7 @@ const title = (s?: string): string => s ? startCase(s) : '';
 export * from './lib/types';
 export * from './lib/naming';
 export * from './lib/registryService';
+export { toEngineSchema } from './lib/terms';
 
 // Derive required schema prefixes from enum registry metadata
 const derivePrefixesFromEnums = (
@@ -256,10 +259,7 @@ export const fromGraph = (
             const fromNode = findNode(relationship.fromId);
             const toNode = findNode(relationship.toId);
 
-            const typeName =
-              (title(fromNode?.caption).replace(/\s/g, "") ?? '') +
-              (relationship.type ? toClassName(relationship.type) : '') +
-              (title(toNode?.caption).replace(/\s/g, "") ?? '') + 'Edge';
+            const typeName = toEdgeClassName(relationship, fromNode, toNode);
 
             let attributes: Record<string, Attribute> = {};
 
@@ -286,9 +286,7 @@ export const fromGraph = (
           is_a: 'Edge',
           description: `An edge of type "${relationship.type}" from ${fromNode?.caption} to ${toNode?.caption}.`,
           slot_usage: {
-            predicate: {
-              equals_string: relationship.type,
-            },
+            predicate: predicateIdentifier(relationship),
           },
             ...(Object.keys(attributes) && Object.keys(attributes).length ? { attributes } : {}),
               annotations: {
@@ -629,8 +627,7 @@ export const toYaml = (linkML: LinkML): string => {
       .replace(/(\n\s+[^\n]*)(\n\s+[A-Z][a-zA-Z]*[a-z]+:)/g, '$1\n$2')
       // Add a newline before each first-level object
       .replace(/(\n\S)/g, '\n$1')
-      // Add double quotes to all patterns and equals_string
-      .replace(/pattern: ([^\n]*)/g, "pattern: '$1'")
-      .replace(/equals_string: ([^\n]*)/g, "equals_string: '$1'")
+      // Quote all patterns and equals_string, unless they are already quoted or on more lines
+      .replace(/^( *(?:pattern|equals_string): )([^'"|>\n][^\n]*)$/gm, (_, key, value) => `${key}'${value.replace(/'/g, "''")}'`)
   );
 };
