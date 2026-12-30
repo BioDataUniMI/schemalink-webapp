@@ -5,6 +5,8 @@ import ExportSvgPanel from './ExportSvgPanel';
 import ExportJsonPanel from './ExportJsonPanel';
 import ExportLinkMLPanel from './ExportLinkMLPanel';
 import ExportPgSchemaPanel from './ExportPgSchemaPanel';
+import ExportLossesModal from './ExportLossesModal';
+import { ExportLoss, PG_SCHEMA, SchemaFormat, exportLosses } from '../utils/exportLosses';
 import {
   loadFavoriteExportTab,
   saveFavoriteExportTab,
@@ -26,6 +28,8 @@ interface ExportModalState {
   activeIndex: number;
   linkMLCache: Record<string, string>; // Cache LinkML strings by SpiresType
   pgSchemaString: string;
+  // A download that waits for the user, because it leaves something out
+  pending?: { format: SchemaFormat; losses: ExportLoss[]; download: () => void };
 }
 
 class ExportModal extends Component<ExportModalProps, ExportModalState> {
@@ -198,6 +202,12 @@ class ExportModal extends Component<ExportModalProps, ExportModalState> {
     };
   };
 
+  exportAs = (format: SchemaFormat) => (download: () => void) => {
+    const losses = exportLosses(this.props.graph, format);
+    if (losses.length) this.setState({ pending: { format, losses, download } });
+    else download();
+  };
+
   onCancel = () => {
     this.props.onCancel();
   };
@@ -256,11 +266,12 @@ class ExportModal extends Component<ExportModalProps, ExportModalState> {
         ),
       },
       {
-        menuItem: 'PG-Schema',
+        menuItem: PG_SCHEMA,
         render: () => (
           <Tab.Pane attached={false}>
             <ExportPgSchemaPanel
               pgSchemaString={this.state.pgSchemaString}
+              onExport={this.exportAs(PG_SCHEMA)}
               diagramName={this.props.diagramName}
             />
           </Tab.Pane>
@@ -283,6 +294,7 @@ class ExportModal extends Component<ExportModalProps, ExportModalState> {
               <Tab.Pane attached={false}>
                 <ExportLinkMLPanel
                   linkMLString={linkMLString}
+                  onExport={this.exportAs(spiresType)}
                   diagramName={this.props.diagramName}
                 />
               </Tab.Pane>
@@ -291,6 +303,9 @@ class ExportModal extends Component<ExportModalProps, ExportModalState> {
         };
       }),
     ];
+
+    const { pending } = this.state;
+    const closePending = () => this.setState({ pending: undefined });
 
     return (
       <Modal size="large" centered={false} open={true} onClose={this.onCancel}>
@@ -306,6 +321,17 @@ class ExportModal extends Component<ExportModalProps, ExportModalState> {
         <Modal.Actions>
           <Button onClick={this.onCancel} content="Done" />
         </Modal.Actions>
+        {pending && (
+          <ExportLossesModal
+            format={pending.format}
+            losses={pending.losses}
+            onCancel={closePending}
+            onConfirm={() => {
+              closePending();
+              pending.download();
+            }}
+          />
+        )}
       </Modal>
     );
   }

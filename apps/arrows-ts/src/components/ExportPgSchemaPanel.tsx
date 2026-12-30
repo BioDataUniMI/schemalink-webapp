@@ -1,15 +1,18 @@
 import React, { Component } from 'react';
 import { Form, Icon, TextArea } from 'semantic-ui-react';
 import { Base64 } from 'js-base64';
+import { downloadFile } from '../utils/downloadFile';
 
 interface ExportPgSchemaPanelProps {
   diagramName: string;
   pgSchemaString: string;
+  /** Runs the download, after the user has seen what it leaves out. */
+  onExport: (download: () => void) => void;
 }
 
 class ExportPgSchemaPanel extends Component<ExportPgSchemaPanelProps> {
   render() {
-    const { diagramName, pgSchemaString } = this.props;
+    const { diagramName, pgSchemaString, onExport } = this.props;
 
     const dataUrl =
       'data:text/plain;base64,' + Base64.encode(pgSchemaString);
@@ -17,14 +20,14 @@ class ExportPgSchemaPanel extends Component<ExportPgSchemaPanelProps> {
     return (
       <Form>
         <Form.Field>
-          <a
+          <button
+            type="button"
             className="ui button"
-            href={dataUrl}
-            download={diagramName + '.pgs'}
+            onClick={() => onExport(() => downloadFile(dataUrl, diagramName + '.pgs'))}
           >
             <Icon name="download" />
             Download
-          </a>
+          </button>
         </Form.Field>
         <TextArea
           style={{

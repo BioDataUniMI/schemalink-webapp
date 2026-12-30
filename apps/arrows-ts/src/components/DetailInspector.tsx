@@ -13,7 +13,6 @@ import {
   Accordion,
   Icon,
   Label,
-  Popup,
 } from 'semantic-ui-react';
 import {
   categoriesPresent,
@@ -779,11 +778,6 @@ export default class DetailInspector extends Component<
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
             <label style={{ margin: 0, fontWeight: 'bold', fontSize: '14px' }}>
               Open Class
-              <Popup
-                content="PG-Schema only — not available when exporting to LinkML."
-                position="top center"
-                trigger={<Icon name="question circle outline" style={{ marginLeft: 6, cursor: 'help' }} />}
-              />
             </label>
             <Checkbox
               toggle
@@ -809,11 +803,6 @@ export default class DetailInspector extends Component<
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
                 <label style={{ margin: 0, fontWeight: 'bold', fontSize: '14px' }}>
                   Disjoint
-                  <Popup
-                    content="PG-Schema only — not available when exporting to LinkML."
-                    position="top center"
-                    trigger={<Icon name="question circle outline" style={{ marginLeft: 6, cursor: 'help' }} />}
-                  />
                 </label>
                 <Checkbox
                   toggle
@@ -935,13 +924,6 @@ export default class DetailInspector extends Component<
         <Form.Field key="_relationshipType">
           <label style={{ margin: 0, fontWeight: 'bold', fontSize: '14px' }}>
             Relationship type
-            {commonRelationshipType === RelationshipType.EXCLUSIVE_INHERITANCE ? (
-              <Popup
-                content="EXCLUSIVE INHERITANCE is PG-Schema only — not available when exporting to LinkML."
-                position="top center"
-                trigger={<Icon name="question circle outline" style={{ marginLeft: 6, cursor: 'help' }} />}
-              />
-            ) : null}
           </label>
           <Dropdown
             value={commonRelationshipType || RelationshipType.ASSOCIATION}
@@ -1581,11 +1563,6 @@ const isDuplicateUnnamedAssociation = (relationship: Relationship) =>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
               <label style={{ margin: 0, fontWeight: 'bold', fontSize: '14px' }}>
                 Required
-                <Popup
-                  content="PG-Schema only — not available when exporting to LinkML."
-                  position="top center"
-                  trigger={<Icon name="question circle outline" style={{ marginLeft: 6, cursor: 'help' }} />}
-                />
               </label>
               <Checkbox
                 toggle
@@ -2172,11 +2149,6 @@ if (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
               <label style={{ margin: 0, fontWeight: 'bold', fontSize: '14px' }}>
                 Open attributes
-                <Popup
-                  content="PG-Schema only — not available when exporting to LinkML."
-                  position="top center"
-                  trigger={<Icon name="question circle outline" style={{ marginLeft: 6, cursor: 'help' }} />}
-                />
               </label>
               <Checkbox
                 toggle

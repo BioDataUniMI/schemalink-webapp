@@ -513,11 +513,6 @@ export class PropertyRow extends Component<PropertyRowProps, PropertyRowState> {
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
               <label style={{ margin: 0, fontWeight: 'bold' }}>
                 Unique
-                <Popup
-                  content="PG-Schema only — not available when exporting to LinkML."
-                  position="top center"
-                  trigger={<Icon name="question circle outline" style={{ marginLeft: 6, cursor: 'help' }} />}
-                />
               </label>
               <Checkbox
                 toggle
@@ -533,11 +528,6 @@ export class PropertyRow extends Component<PropertyRowProps, PropertyRowState> {
             <Form.Field>
               <label>
                 Value Constraints
-                <Popup
-                  content="PG-Schema only — not available when exporting to LinkML."
-                  position="top center"
-                  trigger={<Icon name="question circle outline" style={{ marginLeft: 6, cursor: 'help' }} />}
-                />
               </label>
               {(constraints ?? []).map((c, index) => {
                 const toDraft = (
