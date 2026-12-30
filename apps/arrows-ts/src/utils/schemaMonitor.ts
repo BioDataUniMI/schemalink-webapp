@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { isUnnamed } from '../reducers/diagramName';
 import { MonitorSummary, MonitoredClass, MonitoredRelationship, SchemaPart, monitorSchema } from '@neo4j-arrows/api';
 import { CommandKind, Graph, Node, Relationship } from '@neo4j-arrows/model';
 import { operationDenied } from './intelligentOperations';
 import { CheckTarget, EntityTarget, Field, Finding, ancestorsOf, inherits, ontologyIds } from './schemaChecks';
 import { Concern, concernFindings, contentKey, describeProblem, meaningKey, toConcerns } from './schemaMeaning';
 import { fingerprint } from './fingerprint';
-import { Fix, ontologyId, removeExamples, removeOntologies, removeRelationship } from './schemaFixes';
+import { Fix, addParent, ontologyId, removeExamples, removeOntologies, removeRelationship } from './schemaFixes';
 import { MonitorResults, SchemaMemory, Verdict } from './schemaMemory';
 
 /** good: nothing to improve; improve: could be better; wrong: must be corrected; checking: not known yet. */
@@ -15,7 +16,7 @@ export type Status = 'good' | 'improve' | 'wrong' | 'checking';
 export type Verdicts = ReadonlyMap<string, Verdict>;
 
 // Increase it when the checks of the API change: the results that were saved before are not valid any more
-const VERSION = 2;
+const VERSION = 3;
 const BATCH = 25;
 // Comparing meanings takes more questions
 const MEANING_BATCH = 12;
@@ -27,21 +28,21 @@ export const entityKey = (target: CheckTarget) => `${target.kind}|${target.kind 
 const clip = (text: string | undefined, length = 200) => (text ?? '').trim().slice(0, length);
 
 const SCHEMA_PARTS: Record<SchemaPart, string> = {
-  description: 'Description', entity_guidelines: 'NER guidelines', relation_guidelines: 'RE guidelines',
+  name: 'Name',  description: 'Description', entity_guidelines: 'NER guidelines', relation_guidelines: 'RE guidelines',
 };
 
-const schemaText = (graph: Graph, part: SchemaPart) => clip(
-  { description: graph.description, entity_guidelines: graph.nerGuidelines, relation_guidelines: graph.reGuidelines }[part], 4000);
+const schemaText = (graph: Graph, part: SchemaPart, name = '') => clip(
+  { name: isUnnamed(name) ? '' : name, description: graph.description, entity_guidelines: graph.nerGuidelines, relation_guidelines: graph.reGuidelines }[part], 4000);
 
-/** The texts that the schema should have. Without relationships, it needs no guidelines for them. */
-const schemaParts = (graph: Graph): SchemaPart[] => {
+/** The texts that the schema should have. Without relationships, it needs no guidelines for them. The name is not in the graph. */
+const schemaParts = (graph: Graph, name?: string): SchemaPart[] => {
   if (!graph.nodes.some((node) => clip(node.caption))) return [];
   const relations = !!schemaText(graph, 'relation_guidelines') || graph.relationships.some((r) => !inherits(r) && clip(r.type));
-  return ['description', 'entity_guidelines', ...(relations ? ['relation_guidelines' as const] : [])];
+  return [...(name === undefined ? [] : ['name' as const]), 'description', 'entity_guidelines', ...(relations ? ['relation_guidelines' as const] : [])];
 };
 
 /** What the model reads about the schema. Entries without a name are errors already, so they are left out. */
-export const summarizeSchema = (graph: Graph): MonitorSummary => {
+export const summarizeSchema = (graph: Graph, schemaName?: string): MonitorSummary => {
   const names = new Map(graph.nodes.map(({ id, caption }) => [id, clip(caption)]));
   const common = (entity: Node | Relationship) => ({
     id: entity.id,
@@ -70,7 +71,7 @@ export const summarizeSchema = (graph: Graph): MonitorSummary => {
         cardinality: `subject ${r.source_minimum_cardinality ?? 0}..${r.source_maximum_cardinality ?? 'N'}, ` +
           `object ${r.target_minimum_cardinality ?? 0}..${r.target_maximum_cardinality ?? 'N'}`,
       })),
-    schema_texts: Object.fromEntries(schemaParts(graph).map((part) => [part, schemaText(graph, part)]).filter(([, text]) => text)),
+    schema_texts: Object.fromEntries(schemaParts(graph, schemaName).map((part) => [part, schemaText(graph, part, schemaName)]).filter(([, text]) => text)),
   };
 };
 
@@ -84,7 +85,7 @@ const schemaTexts = ({ classes, schema_texts }: MonitorSummary): SchemaText[] =>
   }));
 
 /** What the diagram lacks to be excellent. It needs no model. */
-const missingParts = (graph: Graph): Finding[] => {
+const missingParts = (graph: Graph, schemaName?: string): Finding[] => {
   const finding = (entity: Node | Relationship, subject: string, parts: [boolean, Field, CommandKind, string][]): Finding[] => {
     const missing = parts.filter(([applies]) => applies);
     return missing.length ? [{
@@ -99,11 +100,12 @@ const missingParts = (graph: Graph): Finding[] => {
   const hasAttributes = ({ properties }: Node) => Object.keys(properties ?? {}).length > 0;
   const named = graph.nodes.some((node) => clip(node.caption));
   const schemaPart = (part: SchemaPart, message: string, kind: CommandKind, label: string): Finding[] =>
-    schemaParts(graph).includes(part) && !schemaText(graph, part) ? [{
+    schemaParts(graph, schemaName).includes(part) && !schemaText(graph, part, schemaName) ? [{
       severity: 'Warning', subject: `Schema · ${SCHEMA_PARTS[part]}`, entity: { kind: 'schema', part }, fixes: [],
       operations: [{ kind, label }], message,
     }] : [];
   return [
+    ...schemaPart('name', 'The schema has no name yet.', CommandKind.SuggestSchemaName, 'Suggest a name'),
     ...schemaPart('description', 'No description.', CommandKind.AnnotateSchemaDescription, 'Add a description'),
     ...schemaPart('entity_guidelines', 'No guidelines for entities.', CommandKind.GenerateSchemaGuidelines, 'Write the guidelines'),
     ...schemaPart('relation_guidelines', 'No guidelines for relations.', CommandKind.GenerateSchemaGuidelines, 'Write the guidelines'),
@@ -123,11 +125,15 @@ const missingParts = (graph: Graph): Finding[] => {
   ];
 };
 
-/** The corrections that only remove what is wrong, which need no model. */
-const removals = (graph: Graph, { issue, entity, values = [] }: Finding): Fix[] => {
+/** The corrections that need no model. */
+const certainFixes = (graph: Graph, { issue, entity, related = [], values = [] }: Finding): Fix[] => {
   if (entity.kind === 'schema') return [];
   const entry = [...(entity.kind === 'class' ? graph.nodes : graph.relationships)].find(({ id }) => id === entity.id);
   if (!entry) return [];
+  if (issue === 'missing_parent' && 'caption' in entry) {
+    const parent = graph.nodes.find(({ id }) => id === related[0]);
+    return parent && !ancestorsOf(parent, graph).includes(entry) ? [addParent(entry, parent)] : [];
+  }
   if (issue === 'repeated_relationship' && 'fromId' in entry) return [removeRelationship(entry, 'Delete relationship')];
   if (issue === 'unrelated_ontology' && values.length) return [removeOntologies(entry, values)];
   if (issue === 'wrong_example' && values.length) return [removeExamples(entry, values)];
@@ -136,9 +142,9 @@ const removals = (graph: Graph, { issue, entity, values = [] }: Finding): Fix[] 
 
 /** What the monitor reports, and the entries that the model has not checked yet. */
 export const monitorFindings = (
-  graph: Graph, verdicts: Verdicts, concerns: Concern[] = [], ignored: ReadonlySet<string> = new Set()
+  graph: Graph, verdicts: Verdicts, concerns: Concern[] = [], ignored: ReadonlySet<string> = new Set(), schemaName?: string
 ) => {
-  const summary = summarizeSchema(graph);
+  const summary = summarizeSchema(graph, schemaName);
   const { classes, relationships } = summary;
   const pending = new Set<string>();
   const findings = [
@@ -159,15 +165,15 @@ export const monitorFindings = (
     return [{ ...describeProblem(verdict), subject, entity, fixes: [], forModel: entity.kind !== 'schema', monitorKey: ignoreKey }];
   });
   const meanings = concernFindings(summary, concerns, (key) => ignored.has(key))
-    .map((finding) => ({ ...finding, fixes: removals(graph, finding) }));
-  return { findings: [...findings, ...meanings, ...missingParts(graph)], pending };
+    .map((finding) => ({ ...finding, fixes: certainFixes(graph, finding) }));
+  return { findings: [...findings, ...meanings, ...missingParts(graph, schemaName)], pending };
 };
 
 /** The status of the texts about the schema, and of every class and relationship. Inheritance has one only if there is a problem. */
-export const schemaStatus = (graph: Graph, findings: Finding[], pending: ReadonlySet<string>) => {
+export const schemaStatus = (graph: Graph, findings: Finding[], pending: ReadonlySet<string>, schemaName?: string) => {
   const result = new Map<string, Status>();
   const entities: CheckTarget[] = [
-    ...schemaParts(graph).map((part) => ({ kind: 'schema' as const, part })),
+    ...schemaParts(graph, schemaName).map((part) => ({ kind: 'schema' as const, part })),
     ...graph.nodes.map(({ id }) => ({ kind: 'class' as const, id })),
     ...graph.relationships.filter((r) => !inherits(r)).map(({ id }) => ({ kind: 'relationship' as const, id })),
   ];
@@ -268,7 +274,7 @@ export const runChecks = async (
 };
 
 /** Ask the model about what changed, once the user has stopped editing. */
-export const useSchemaMonitor = (graph: Graph, active: boolean, username: string | undefined, memory: SchemaMemory) => {
+export const useSchemaMonitor = (graph: Graph, active: boolean, username: string | undefined, memory: SchemaMemory, schemaName?: string) => {
   const [verdicts, setVerdicts] = useState<Verdicts>(new Map());
   const [concerns, setConcerns] = useState<Concern[]>([]);
   const [before] = useState(ignoredBefore);
@@ -277,20 +283,20 @@ export const useSchemaMonitor = (graph: Graph, active: boolean, username: string
   const [again, setAgain] = useState(0);
   const compared = useRef(new Set<string>());
   const [error, setError] = useState('');
-  const known = useRef<Verdicts>(verdicts);
+  const checked = useRef<Verdicts>(verdicts);
   const { ready, results, settled, key: memoryKey, saveResults } = memory;
   const ignored = useMemo(() => new Set([...before, ...settled]), [before, settled]);
   const accepted = useRef(ignored);
   accepted.current = ignored;
-  const summary = useMemo(() => (active ? summarizeSchema(graph) : undefined), [graph, active]);
+  const summary = useMemo(() => (active ? summarizeSchema(graph, schemaName) : undefined), [graph, active, schemaName]);
   // The same while only positions and styles change
   const content = useMemo(() => JSON.stringify(summary), [summary]);
 
   // Start from what was found the last time. This effect must come before the one that asks the model.
   useEffect(() => {
     if (!ready || results?.version !== VERSION) return;
-    known.current = new Map([...Object.entries(results.verdicts), ...known.current]);
-    setVerdicts(known.current);
+    checked.current = new Map([...Object.entries(results.verdicts), ...checked.current]);
+    setVerdicts(checked.current);
     results.compared.forEach((key) => compared.current.add(key));
     setConcerns((current) => [...current, ...results.concerns]);
     // Only when a schema is opened: afterwards the results come from here
@@ -322,10 +328,10 @@ export const useSchemaMonitor = (graph: Graph, active: boolean, username: string
     const controller = new AbortController();
     const check = async () => {
       setError('');
-      await runChecks(summary, { verdicts: known.current, compared: compared.current }, {
+      await runChecks(summary, { verdicts: checked.current, compared: compared.current }, {
         username, ignored: accepted.current, signal: controller.signal, onComparing: setComparing,
         onVerdicts: (next) => {
-          known.current = next;
+          checked.current = next;
           setVerdicts(next);
         },
         onCompared: (keys, found) => {
@@ -353,5 +359,16 @@ export const useSchemaMonitor = (graph: Graph, active: boolean, username: string
     undone.current = ignored;
   }, [ignored]);
 
-  return { verdicts, concerns, ignored, comparing: active && comparing, error };
+  /** What is known now, to check a copy of the schema without starting again. */
+  const known = () => ({ verdicts: checked.current, concerns, compared: compared.current as ReadonlySet<string> });
+
+  /** Add what someone else has already asked the model. */
+  const learn = (more: { verdicts: Verdicts; compared: ReadonlySet<string>; concerns: Concern[] }) => {
+    checked.current = new Map([...checked.current, ...more.verdicts]);
+    setVerdicts(checked.current);
+    more.compared.forEach((key) => compared.current.add(key));
+    setConcerns((current) => Array.from(new Map([...current, ...more.concerns].map((item) => [JSON.stringify(item), item])).values()));
+  };
+
+  return { verdicts, concerns, ignored, known, learn, comparing: active && comparing, error };
 };

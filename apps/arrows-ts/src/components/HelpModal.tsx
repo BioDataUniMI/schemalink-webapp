@@ -39,7 +39,7 @@ class HelpModal extends Component<HelpModalProps> {
     const keyBindings = [
       { key: getKeybindingString(SELECT_ALL), description: 'Select All' },
       { key: 'Backspace or Delete', description: 'Delete' },
-      { key: 'Enter', description: 'Edit node/relationship' },
+      { key: 'Enter', description: 'Edit class/relationship' },
       { key: 'Escape', description: 'Stop editing' },
       {
         key: getKeybindingString(DUPLICATE_SELECTION),

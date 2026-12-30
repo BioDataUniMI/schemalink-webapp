@@ -46,6 +46,39 @@ export const removeRelationship = ({ id }: Relationship, label: string): Fix => 
   apply: (graph) => ({ ...graph, relationships: graph.relationships.filter((r) => r.id !== id) }),
 });
 
+const isInheritance = ({ relationshipType }: Relationship) =>
+  relationshipType === RelationshipType.INHERITANCE || relationshipType === RelationshipType.EXCLUSIVE_INHERITANCE;
+
+const parentsOf = (graph: Graph, id: string) => graph.relationships.filter((r) => isInheritance(r) && r.fromId === id).map(({ toId }) => toId);
+
+const isBelow = (graph: Graph, id: string, ancestor: string): boolean => {
+  const seen = new Set([id]);
+  // The set grows while it is read
+  for (const current of seen) parentsOf(graph, current).forEach((parent) => seen.add(parent));
+  return id !== ancestor && seen.has(ancestor);
+};
+
+export const addParent = (child: Node, parent: Node): Fix => ({
+  label: `Make it a kind of ${parent.caption}`,
+  apply: (graph) => {
+    if (isBelow(graph, child.id, parent.id)) return graph;
+    const ids = new Set([...graph.nodes, ...graph.relationships].map(({ id }) => id));
+    let number = ids.size;
+    while (ids.has(`n${number}`)) number++;
+    return {
+      ...graph,
+      relationships: [
+        // What the parent inherits from is inherited through it
+        ...graph.relationships.filter((r) => !(r.relationshipType === RelationshipType.INHERITANCE && r.fromId === child.id && isBelow(graph, parent.id, r.toId))),
+        {
+          id: `n${number}`, entityType: 'relationship', type: '', fromId: child.id, toId: parent.id, style: {}, properties: {}, description: '',
+          relationshipType: RelationshipType.INHERITANCE, required: true,
+        } as unknown as Relationship,
+      ],
+    };
+  },
+});
+
 export const toPlainInheritance = (relationship: Relationship): Fix => ({
   label: 'Change to normal inheritance',
   apply: update(relationship, ({ required }) => ({ relationshipType: RelationshipType.INHERITANCE, required: required ?? true })),
@@ -61,6 +94,15 @@ export const removeOntologies = (entity: Entity, ids: string[]): Fix => ({
 export const removeExamples = (entity: Entity, values: string[]): Fix => ({
   label: `Remove ${values.join(', ')}`,
   apply: update(entity, ({ examples }) => ({ examples: (examples ?? []).filter((example: string) => !values.includes(example.trim())) })),
+});
+
+/** Remove some attributes, with the constraints on them. */
+export const removeAttributes = (entity: Entity, names: string[]): Fix => ({
+  label: `Remove ${names.join(', ')}`,
+  apply: update(entity, ({ properties, constraints }) => ({
+    properties: Object.fromEntries(Object.entries<Attribute>(properties ?? {}).filter(([name]) => !names.includes(name))),
+    ...(constraints ? { constraints: constraints.filter((c: object) => !('on' in c) || !names.includes(c.on as string)) } : {}),
+  })),
 });
 
 export const keepIdentifier = (entity: Entity, name: string): Fix => ({

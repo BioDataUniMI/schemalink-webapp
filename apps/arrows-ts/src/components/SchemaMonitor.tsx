@@ -10,6 +10,7 @@ import { useSolveFinding } from '../utils/intelligentOperations';
 import { EntityTarget, Field, Finding, inspectSchema } from '../utils/schemaChecks';
 import { Status, entityKey, monitorFindings, schemaStatus, useMonitorChoice, useSchemaMonitor } from '../utils/schemaMonitor';
 import { SchemaMemory, useSchemaMemory } from '../utils/schemaMemory';
+import { Known } from '../utils/tryFix';
 import { useSessionRenewal } from '../utils/session';
 import { SEVERITY } from './SchemaCheckPanel';
 
@@ -42,6 +43,8 @@ interface Watch extends ReturnType<typeof useMonitorChoice> {
   ignore: (finding: Finding) => void;
   // The problems that are not reported any more
   ignored: ReadonlySet<string>;
+  known: () => Known;
+  learn: (known: Known) => void;
   memory: SchemaMemory;
 }
 
@@ -58,14 +61,14 @@ export const SchemaMonitorProvider = ({ children }: { children: React.ReactNode 
   useSessionRenewal(username);
   const { active, denied, choose } = useMonitorChoice(import.meta.env.VITE_OPENAI_ENABLED ? username : undefined);
   const memory = useSchemaMemory(user, schemaId, diagramName);
-  const { verdicts, concerns, ignored, comparing, error } = useSchemaMonitor(settled, active, username, memory);
-  const monitor = useMemo(() => (active ? monitorFindings(settled, verdicts, concerns, ignored) : undefined),
-    [settled, active, verdicts, concerns, ignored]);
+  const { verdicts, concerns, ignored, known, learn, comparing, error } = useSchemaMonitor(settled, active, username, memory, diagramName);
+  const monitor = useMemo(() => (active ? monitorFindings(settled, verdicts, concerns, ignored, diagramName) : undefined),
+    [settled, active, verdicts, concerns, ignored, diagramName]);
   const ignore = ({ monitorKey, issue = '', subject, message }: Finding) => {
     if (monitorKey) memory.decide({ problem: monitorKey, issue, subject, message, outcome: 'ignored' });
   };
   return (
-    <SchemaMonitorContext.Provider value={{ settled, active, denied, choose, monitor, comparing, error, ignore, ignored, memory }}>
+    <SchemaMonitorContext.Provider value={{ settled, active, denied, choose, monitor, comparing, error, ignore, ignored, known, learn, memory }}>
       {children}
     </SchemaMonitorContext.Provider>
   );
@@ -122,13 +125,28 @@ const EntryCheck = ({ status, findings, ...attributes }: { status: Status; findi
 /** The state of a text about the schema. Shown next to its field while the monitor is on. */
 export const SchemaTextCheck = ({ part }: { part: SchemaPart }) => {
   const watch = useContext(SchemaMonitorContext);
+  const diagramName = useSelector((state: ArrowsState) => state.diagramName);
   if (!watch?.monitor) return null;
   const { settled, monitor: { findings, pending }, error } = watch;
   const key = entityKey({ kind: 'schema', part });
   const own = findings.filter(({ entity }) => entityKey(entity) === key);
-  const status = schemaStatus(settled, own, pending).get(key);
+  const status = schemaStatus(settled, own, pending, diagramName).get(key);
   if (!status || (status === 'checking' && error)) return null;
   return <EntryCheck {...{ 'data-schema-part': part }} status={status} findings={own} />;
+};
+
+/** The name of the schema with its state. It is edited in the top bar, so it is here only while the monitor is on. */
+export const SchemaNameCheck = () => {
+  const watch = useContext(SchemaMonitorContext);
+  const diagramName = useSelector((state: ArrowsState) => state.diagramName);
+  if (!watch?.monitor) return null;
+  return (
+    <div className="field">
+      <label style={{ margin: 0, fontWeight: 'bold', fontSize: '14px' }}>Name</label>
+      <div title="Click the name in the top bar to change it" style={{ overflowWrap: 'anywhere' }}>{diagramName}</div>
+      <SchemaTextCheck part="name" />
+    </div>
+  );
 };
 
 /**

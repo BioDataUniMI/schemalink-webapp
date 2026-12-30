@@ -219,6 +219,12 @@ class SubscribeToPolicyModal extends Component<SubscribeToPolicyModalProps, Subs
                     >
                       <i className="heartbeat icon" style={{ color: '#21ba45' }}></i> Live schema monitor
                     </p>
+                    <p
+                      style={{ fontWeight: 'bold', fontSize: '1.0em' }}
+                      title="Goes through the problems of your schema with you, one step at a time: it proposes a correction and checks it, and you apply it, change it or skip it. A whole plan uses one intelligent request."
+                    >
+                      <i className="ordered list icon" style={{ color: '#21ba45' }}></i> Guided plans of corrections
+                    </p>
                   <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
                     <i className="cogs icon" style={{ color: '#21ba45' }}></i> 100 intelligent requests
                   </p>
@@ -271,6 +277,12 @@ class SubscribeToPolicyModal extends Component<SubscribeToPolicyModalProps, Subs
                       title="Checks your schema as you edit it, marks classes and relationships green, yellow or red, and suggests improvements. You can turn it off at any time. Its checks do not use up your intelligent requests."
                     >
                       <i className="heartbeat icon" style={{ color: '#21ba45' }}></i> Live schema monitor
+                    </p>
+                    <p
+                      style={{ fontWeight: 'bold', fontSize: '1.0em' }}
+                      title="Goes through the problems of your schema with you, one step at a time: it proposes a correction and checks it, and you apply it, change it or skip it. A whole plan uses one intelligent request."
+                    >
+                      <i className="ordered list icon" style={{ color: '#21ba45' }}></i> Guided plans of corrections
                     </p>
                   <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
                     <i className="cogs icon" style={{ color: '#21ba45' }}></i> Unlimited intelligent requests

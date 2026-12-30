@@ -135,6 +135,15 @@ export const hideSchemaCheck = () => ({
   type: 'HIDE_SCHEMA_CHECK',
 });
 
+/** Open the panel of the plan of corrections. */
+export const showSchemaPlan = () => ({
+  type: 'SHOW_SCHEMA_PLAN',
+});
+
+export const hideSchemaPlan = () => ({
+  type: 'HIDE_SCHEMA_PLAN',
+});
+
 export const showContextMenu = (canvasPosition: Point, target: CheckTarget) => ({
   target,
   type: 'SHOW_CONTEXT_MENU',

@@ -2,6 +2,9 @@ import { Action } from 'redux';
 
 export const defaultName = 'Untitled schema';
 
+/** Whether nobody has given a name to the schema yet. */
+export const isUnnamed = (name = '') => /^\s*(untitled(\s+(schema|graph|diagram))?(\s*\(?\d+\)?)?)?\s*$/i.test(name);
+
 interface DiagramNameWithName
   extends Action<
     | 'SAVE_AS_LOCAL_STORAGE_DIAGRAM'

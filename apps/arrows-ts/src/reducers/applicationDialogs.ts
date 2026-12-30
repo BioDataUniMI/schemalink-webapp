@@ -41,6 +41,8 @@ export type ApplicationDialogsState = {
   contextMenu: ContextMenuState;
   // What the open report of problems is about
   schemaCheck: CheckTarget | null;
+  // Whether the panel of the plan is open. It takes the place of the report.
+  schemaPlan: boolean;
   gptModal: GptModalState;
   gptExplanationModal: GptExplanationModalState;
 };
@@ -106,6 +108,8 @@ type ApplicationDialogsAction =
       | 'HIDE_GPT_EXPLANATION_MODAL'
       | 'HIDE_CONTEXT_MENU'
       | 'HIDE_SCHEMA_CHECK'
+      | 'SHOW_SCHEMA_PLAN'
+      | 'HIDE_SCHEMA_PLAN'
       | 'SHOW_SAVE_AS_DIALOG'
       | 'HIDE_SAVE_AS_DIALOG'
       | 'SHOW_IMPORT_DIALOG'
@@ -139,6 +143,7 @@ export default function applicationDialogs(
     gptExplanationModal: { open: false, explanation: '' },
     contextMenu: { open: false, x: 0, y: 0, target: { kind: 'schema' } },
     schemaCheck: null,
+    schemaPlan: false,
     showHelpDialog: !retrieveHelpDismissed(),
   },
   action: ApplicationDialogsAction
@@ -277,10 +282,16 @@ export default function applicationDialogs(
       };
 
     case 'SHOW_SCHEMA_CHECK':
-      return { ...state, schemaCheck: action.target };
+      return { ...state, schemaCheck: action.target, schemaPlan: false };
 
     case 'HIDE_SCHEMA_CHECK':
       return { ...state, schemaCheck: null };
+
+    case 'SHOW_SCHEMA_PLAN':
+      return { ...state, schemaPlan: true, schemaCheck: null };
+
+    case 'HIDE_SCHEMA_PLAN':
+      return { ...state, schemaPlan: false };
 
     case 'SHOW_CONTEXT_MENU':
       return {

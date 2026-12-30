@@ -18,7 +18,7 @@ import { GeneralToolbox } from './GeneralToolbox';
 import GeneralStyling from './GeneralStyling';
 import ThemeCards from './ThemeCards';
 import { renderCounters } from './EntityCounters';
-import { SchemaTextCheck } from './SchemaMonitor';
+import { SchemaNameCheck, SchemaTextCheck } from './SchemaMonitor';
 import { ImageInfo } from '@neo4j-arrows/graphics';
 import { Entity, Graph, License, SchemaProperties } from '@neo4j-arrows/model';
 
@@ -84,7 +84,7 @@ export default class GeneralInspector extends Component<
             fontSize: '12px', color: '#64748b',
           }}>
             <span style={{ fontSize: '15px' }}>👆</span>
-            <span>Click a <strong>node</strong> or <strong>relationship</strong> to inspect and edit it.</span>
+            <span>Click a <strong>class</strong> or <strong>relationship</strong> to inspect and edit it.</span>
           </div>
         )}
         <Form style={{ textAlign: 'left' }}>
@@ -100,6 +100,7 @@ export default class GeneralInspector extends Component<
             )}
           </Form.Field>
           <GeneralToolbox onPlusNodeClick={this.props.onPlusNodeClick} empty={!graph.nodes.length} />
+          <SchemaNameCheck />
           <Form.Field key="_description">
             <label style={{ margin: 0, fontWeight: 'bold', fontSize: '14px' }}>
               Description

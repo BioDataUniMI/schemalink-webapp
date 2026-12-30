@@ -86,7 +86,7 @@ export interface MonitoredRelationship extends MonitoredEntry {
 }
 
 /** Texts about the schema as a whole. */
-export type SchemaPart = 'description' | 'entity_guidelines' | 'relation_guidelines';
+export type SchemaPart = 'name' | 'description' | 'entity_guidelines' | 'relation_guidelines';
 
 export interface MonitorSummary {
   classes: MonitoredClass[];

@@ -26,6 +26,7 @@ export const ISSUE_TITLES: Record<string, string> = {
   repeated_relationship: 'The relationship repeats another one',
   wrong_cardinality: 'The cardinality does not fit',
   placeholder_guidelines: 'The text gives no instructions',
+  unrelated_name: 'The name does not match the classes',
   unrelated_guidelines: 'The guidelines do not match the classes',
 };
 
@@ -51,8 +52,25 @@ const OPERATION_LABELS: Partial<Record<keyof typeof CommandKind, string>> = {
   FixRelationshipName: 'Suggest a name',
   FixRelationshipDescription: 'Rewrite the description',
   FixRelationshipCardinality: 'Fix the cardinality',
+  SuggestSchemaName: 'Suggest a name',
   AnnotateSchemaDescription: 'Rewrite the description',
   GenerateSchemaGuidelines: 'Rewrite the guidelines',
+};
+
+// What the general correction does for each problem
+const CORRECTION_LABELS: Record<string, string> = {
+  misplaced_attribute: 'Move the attribute', hidden_relationship: 'Turn it into a relationship', only_a_value: 'Turn it into an attribute',
+  wrong_parent: 'Correct the parent', wrong_direction: 'Correct the direction', implausible: 'Correct the relationship',
+};
+
+/** The general correction only if no operation is made for the problem. */
+const bestOperations = (issue: string, operations: string[]) => {
+  // A new relationship alone would leave the attribute
+  if (issue === 'hidden_relationship') return ['FixInconsistencies'];
+  // It has a certain correction, which needs no model
+  if (issue === 'repeated_relationship') return [];
+  const specific = operations.filter((name) => name !== 'FixInconsistencies');
+  return specific.length ? specific : operations;
 };
 
 const SEVERITIES = { red: 'Error', yellow: 'Warning', note: 'Note' } as const;
@@ -66,9 +84,9 @@ export const describeProblem = (
     severity: SEVERITIES[status] ?? 'Warning',
     field: ISSUE_FIELDS[issue],
     message: reason ? `${title}. ${reason}` : `${title}.`,
-    operations: operations.flatMap((name) => {
+    operations: bestOperations(issue, operations).flatMap((name) => {
       const kind = CommandKind[name as keyof typeof CommandKind];
-      return kind === undefined ? [] : [{ kind, label: OPERATION_LABELS[name as keyof typeof CommandKind] ?? 'Fix with AI' }];
+      return kind === undefined ? [] : [{ kind, label: (name === 'FixInconsistencies' && CORRECTION_LABELS[issue]) || (OPERATION_LABELS[name as keyof typeof CommandKind] ?? 'Fix with AI') }];
     }),
   };
 };

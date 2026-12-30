@@ -205,4 +205,40 @@ describe('Detect inconsistencies', () => {
   it('handles an empty schema', () => {
     expect(inspectSchema({ nodes: [], relationships: [], style: {} }, schema).findings).toEqual([]);
   });
+
+  it('warns when a class repeats an attribute that it inherits', () => {
+    const inheritance = (id: string, from: string, to: string) => ({ ...link(id, from, to), relationshipType: RelationshipType.INHERITANCE });
+    const attribute = { description: '', range: 'string', requiredType: RequiredType.REQUIRED };
+    const g = graph();
+    // Author is a Book, which is an Unrelated
+    g.relationships = [inheritance('r', 'a', 'b'), inheritance('s', 'b', 'c')];
+    const [a, b, c] = g.nodes;
+    const found = (target: Parameters<typeof inspectSchema>[1] = schema) =>
+      inspectSchema(g, target).findings.filter(({ issue }) => issue === 'repeated_attribute');
+    c.properties = { 'Full name': attribute, code: attribute };
+    a.properties = { full_name: { ...attribute, description: 'Another text' }, own: attribute };
+    const message = 'This class repeats attributes that it already inherits from its ancestor class "Unrelated" (full_name).';
+    for (const target of [schema, selected, edge, { kind: 'class', id: 'c' } as const]) {
+      expect(found(target)).toEqual([expect.objectContaining({ subject: 'Author', message, severity: 'Warning', field: 'attributes' })]);
+    }
+    expect(Object.keys(found()[0].fixes[0].apply(g).nodes[0].properties)).toEqual(['own']);
+
+    // Something is different: type, required, collection or constraints
+    for (const change of [{ range: 'integer' }, { requiredType: RequiredType.IDENTIFIER }, { requiredType: RequiredType.OPTIONAL }, { collectionType: 'list' as any }]) {
+      a.properties = { full_name: { ...attribute, ...change } };
+      expect(found()).toEqual([]);
+    }
+    a.properties = { full_name: attribute };
+    a.constraints = [{ on: 'full_name', type: 'starts_with', value: 'A' } as any];
+    expect(found()).toEqual([]);
+    a.constraints = undefined;
+
+    // The nearest definition counts
+    b.properties = { full_name: { ...attribute, range: 'integer' } };
+    expect(found().map(({ subject }) => subject)).toEqual([]);
+    b.properties = {};
+    // In a cycle, removing it from both would lose it
+    g.relationships.push(inheritance('t', 'c', 'a'));
+    expect(found()).toEqual([]);
+  });
 });

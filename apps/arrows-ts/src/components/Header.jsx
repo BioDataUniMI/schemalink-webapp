@@ -5,6 +5,7 @@ import arrows_logo from '../images/arrows_logo.svg';
 import { defaultCallbackFactory } from './GptModal';
 import { groupByName } from '../utils/recentSchemas';
 import { ServerLoad } from './ServerLoad';
+import { AiProgress } from './AiProgress';
 import { sanitizeInternalGraph } from '../utils/sanitizeGraph';
 import { fromGraph, SpiresType, toYaml } from '@neo4j-arrows/linkml';
 import yaml from 'js-yaml';
@@ -1542,8 +1543,10 @@ class Header extends PureComponent {
                   const hasKeywords = pubmedKeywords.some(k => k.trim());
                   const graph = this.props.graph;
                   const nodeLabels = (graph?.nodes || []).map(n => n.caption || n.labels?.[0] || '').filter(Boolean);
-                  const relTypes = (graph?.relationships || []).map(r => r.type || '').filter(Boolean);
-                  const canvasEmpty = nodeLabels.length === 0 && relTypes.length === 0;
+                  const classNames = new Map((graph?.nodes || []).map(n => [n.id, n.caption || n.labels?.[0] || '?']));
+                  const relations = (graph?.relationships || []).filter(r => r.type)
+                    .map(({ id, type, fromId, toId }) => ({ id, type, source: classNames.get(fromId) ?? '?', target: classNames.get(toId) ?? '?' }));
+                  const canvasEmpty = nodeLabels.length === 0 && relations.length === 0;
 
                   const sourcePill = (active) => ({
                     display: 'inline-flex', alignItems: 'center', gap: '5px',
@@ -1582,12 +1585,14 @@ class Header extends PureComponent {
                                     </div>
                                   </div>
                                 )}
-                                {relTypes.length > 0 && (
+                                {relations.length > 0 && (
                                   <div>
                                     <span style={{ fontSize: '11px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.05em' }}>Relations</span>
                                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginTop: '4px' }}>
-                                      {relTypes.map((t, i) => (
-                                        <span key={i} style={{ background: '#f3e8ff', color: '#6b21a8', borderRadius: '12px', padding: '2px 8px', fontSize: '12px' }}>{t}</span>
+                                      {relations.map(({ id, source, type, target }) => (
+                                        <span key={id} style={{ background: '#f3e8ff', color: '#6b21a8', borderRadius: '12px', padding: '2px 8px', fontSize: '12px', overflowWrap: 'anywhere' }}>
+                                          {source} → <strong>{type}</strong> → {target}
+                                        </span>
                                       ))}
                                     </div>
                                   </div>
@@ -1625,7 +1630,7 @@ class Header extends PureComponent {
                               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
                                 <span style={{ fontSize: '12px', color: '#64748b' }} role="status">
                                   {pubmedSuggesting
-                                    ? <><Icon name="spinner" loading />Suggesting keywords from your schema…</>
+                                    ? 'Keywords'
                                     : 'Keywords (edit them or leave some blank)'}
                                 </span>
                                 <Button
@@ -1637,6 +1642,7 @@ class Header extends PureComponent {
                                   onClick={this.suggestKeywords}
                                 />
                               </div>
+                              {pubmedSuggesting && <AiProgress kind="keywords">Suggesting keywords from your schema…</AiProgress>}
                               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
                                 {pubmedKeywords.map((keyword, i) => (
                                   <input

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CommandKind, Graph, License, Node, Point, Relationship, RelationshipType, RequiredType } from '@neo4j-arrows/model';
-import { Verdicts, monitorFindings, schemaStatus, summarizeSchema } from './schemaMonitor';
+import { Verdicts, entityKey, monitorFindings, schemaStatus, summarizeSchema } from './schemaMonitor';
 import { fingerprint } from './fingerprint';
 import { contentKey, toConcerns } from './schemaMeaning';
 
@@ -93,6 +93,19 @@ describe('Schema monitor', () => {
     expect([...monitorFindings(g, verdicts, [], accepted).pending]).not.toContain('schema|description');
   });
 
+  it('watches the name of the schema', () => {
+    const g = graph();
+    const about = (name?: string, verdicts: Verdicts = new Map()) => {
+      const { findings, pending } = monitorFindings(g, verdicts, [], new Set(), name);
+      return { found: findings.filter(({ entity }) => entityKey(entity) === 'schema|name'), pending: pending.has('schema|name') };
+    };
+    expect(about()).toEqual({ found: [], pending: false });
+    expect(about('Untitled schema')).toMatchObject({ found: [{ severity: 'Warning', operations: [{ kind: CommandKind.SuggestSchemaName }] }], pending: false });
+    expect(summarizeSchema(g, 'Books').schema_texts.name).toBe('Books');
+    expect(about('Books')).toEqual({ found: [], pending: true });
+    expect(schemaStatus(g, [], new Set(), 'Books').get('schema|name')).toBe('good');
+  });
+
   describe('comparison of meanings', () => {
     const problem = (id: string, issue: string, related: string[] = [], more: object = {}) => ({
       kind: 'class' as const, id, status: 'yellow' as const, issue, reason: 'Because.', related,
@@ -101,10 +114,18 @@ describe('Schema monitor', () => {
     const found = (g: Graph, problems: any[], before = g) =>
       monitorFindings(g, verdictsFor(g), toConcerns(problems, summarizeSchema(before))).findings.filter(({ monitorKey }) => monitorKey);
 
-    it('proposes every operation, on all the entries that a problem involves', () => {
+    it('proposes the operations made for a problem, on all the entries that it involves', () => {
       const [finding] = found(graph(), [problem('a', 'missing_parent', ['b'])]);
       expect(finding).toMatchObject({ severity: 'Warning', subject: 'Author', related: ['b'], message: 'An inheritance is missing. Because.' });
-      expect(finding.operations?.map(({ kind }) => kind)).toEqual([CommandKind.FixInconsistencies, CommandKind.MergeEquivalentClasses]);
+      // The general correction is not needed: there is one that needs no model
+      expect(finding.operations?.map(({ kind }) => kind)).toEqual([CommandKind.MergeEquivalentClasses]);
+      expect(finding.fixes.map(({ label }) => label)).toEqual(['Make it a kind of Book']);
+      const { relationships } = finding.fixes[0].apply(graph());
+      expect(relationships[relationships.length - 1]).toMatchObject({ fromId: 'a', toId: 'b', relationshipType: 'INHERITANCE' });
+      expect(finding.fixes[0].apply(finding.fixes[0].apply(graph())).relationships).toHaveLength(relationships.length);
+      const labels = (issue: string, operations: string[]) => found(graph(), [problem('a', issue, [], { operations })])[0].operations?.map(({ label }) => label);
+      expect(labels('hidden_relationship', ['FixInconsistencies', 'SuggestRelationships'])).toEqual(['Turn it into a relationship']);
+      expect(labels('single_instance', ['FixInconsistencies', 'AddParentClass'])).toEqual(['Add a parent class']);
       expect(found(graph(), [problem('a', 'hidden_relationship', ['b'], { status: 'note' })])[0])
         .toMatchObject({ severity: 'Note', forModel: false });
     });

@@ -8,7 +8,7 @@ const MEASURES = [
   ['crossings', 'Crossing relationships'],
   ['covered', 'Relationships passing over other classes'],
   ['overlaps', 'Overlapping classes'],
-  ['cramped', 'Relationships too short for their label'],
+  ['cramped', 'Relationships too short for their name'],
 ] as const;
 
 interface Props {

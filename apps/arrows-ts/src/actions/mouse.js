@@ -12,6 +12,7 @@ import {
   tryMoveHandle,
   tryMoveNode,
 } from './graph';
+import { RelationshipType } from '@neo4j-arrows/model';
 import { hideContextMenu, hideSchemaCheck, showContextMenu } from './applicationDialogs';
 import { adjustViewport } from './viewTransformation';
 import { activateRing, deactivateRing, tryDragRing } from './dragToCreate';
@@ -139,6 +140,14 @@ export const rightClick = (canvasPosition) => {
   return function (dispatch, getState) {
     const state = getState();
     const item = getVisualGraph(state).entityAtPoint(toGraphPosition(state, canvasPosition));
+    // An inheritance has nothing to edit with the menu, unless it is selected with something else
+    const inheritances = new Set(getPresentGraph(state).relationships
+      .filter(({ relationshipType }) => relationshipType === RelationshipType.INHERITANCE || relationshipType === RelationshipType.EXCLUSIVE_INHERITANCE)
+      .map(({ id }) => id));
+    if (item && inheritances.has(item.id) && state.selection.entities.every(({ id }) => inheritances.has(id))) {
+      dispatch(hideContextMenu());
+      return;
+    }
     const target = item
       ? { kind: item.entityType === 'relationship' ? 'relationship' : 'class', id: item.id }
       : { kind: 'schema' };

@@ -4,7 +4,7 @@ import { SpiresType, fromGraph, toYaml } from '@neo4j-arrows/linkml';
 import { CommandKind, Graph, Node, Point, Relationship, RelationshipType, RequiredType } from '@neo4j-arrows/model';
 import { Finding } from './schemaChecks';
 import { removeRelationship } from './schemaFixes';
-import { Checked, checkSchema, judge, tryFix } from './tryFix';
+import { Action, Checked, checkSchema, judge, judgeAll, tryFix } from './tryFix';
 
 const attribute = { description: '', range: 'string', requiredType: RequiredType.OPTIONAL };
 const node = (id: string, caption: string, names: string[] = []): Node => ({
@@ -25,6 +25,7 @@ const missing: Finding = {
   severity: 'Warning', issue: 'missing_parent', subject: 'Truck', message: 'Every Truck is also a Vehicle.', entity: { kind: 'class', id: 'n1' },
   related: ['n0'], fixes: [], monitorKey: 'k', operations: [{ kind: CommandKind.FixInconsistencies, label: 'Fix' }],
 };
+const fixWithAi: Action = { label: 'Fix', kind: CommandKind.FixInconsistencies, prompt: 'Correct it.', nodes: [], relationships: [] };
 const withParent = () => {
   const g = graph();
   g.relationships.push(link('n2', 'n1', 'n0'));
@@ -96,13 +97,25 @@ describe('Verdict on a correction that touches more than the problem', () => {
 
   it('leaves for later what does not depend on the correction', () => {
     const result = judge(graph(), withParent(), missing, [], [
-      about('n1', 'single_instance'), about('n1', 'wrong_parent'), about('n1', undefined, { monitorKey: undefined, field: 'ontologies', message: 'Same ontology.' }),
+      about('n1', 'unclear_name'), about('n1', 'wrong_parent'), about('n1', undefined, { monitorKey: undefined, field: 'ontologies', message: 'Same ontology.' }),
     ]);
-    expect(result).toEqual({ reasons: [], followUps: ['n1: single_instance.', 'n1: wrong_parent.', 'n1: Same ontology.'] });
+    expect(result).toEqual({ reasons: [], followUps: ['n1: unclear_name.', 'n1: wrong_parent.', 'n1: Same ontology.'] });
     expect(judge(graph(), withParent(), missing, [], [about('n1', 'misplaced_attribute')]).reasons).toEqual(['It created new problems. n1: misplaced_attribute.']);
+    // An instance is not a kind of its class
+    expect(judge(graph(), withParent(), missing, [], [about('n1', 'single_instance')]).reasons).toHaveLength(1);
     const renamed = withParent();
     renamed.nodes[1] = { ...renamed.nodes[1], caption: 'Lorry' };
-    expect(judge(graph(), renamed, missing, [], [about('n1', 'single_instance')]).reasons).toHaveLength(1);
+    expect(judge(graph(), renamed, missing, [], [about('n1', 'unclear_name')]).reasons).toHaveLength(1);
+  });
+});
+
+describe('Verdict on more problems at once', () => {
+  it('tells which ones are left, and what no problem explains', () => {
+    const other: Finding = { ...missing, subject: 'Person', entity: { kind: 'class', id: 'n2' } };
+    const after = withParent();
+    expect(judgeAll(graph(), after, [missing, other], [], []).reasons).toEqual(['The problem is still there. Person does not inherit from Vehicle yet.']);
+    after.relationships.shift();
+    expect(judgeAll(graph(), after, [missing, other], [], []).reasons).toContain('It removed the relationship Person → drives → Truck.');
   });
 });
 
@@ -145,8 +158,8 @@ describe('Try and check', () => {
 
   it('accepts a good answer, after checking only what changed', async () => {
     answers.push(solution);
-    const result = await tryFix(graph(), missing, await start(), options());
-    expect(result).toMatchObject({ solved: true, attempts: 1, reasons: [] });
+    const result = await tryFix(graph(), [missing], fixWithAi, await start(), options());
+    expect(result).toMatchObject({ attempts: 1, doubts: [], reasons: [] });
     expect(sent('generate')[0].operation).toBe('FixInconsistencies');
     const truck = sent('monitor').map(({ classes, class_targets, relationship_targets }) =>
       [classes.filter(({ id }: any) => class_targets.includes(id)).map(({ name }: any) => name), relationship_targets]);
@@ -155,30 +168,69 @@ describe('Try and check', () => {
 
   it('tries again once, telling what was wrong', async () => {
     answers.push(answer((classes) => { classes.Truck.is_a = 'Vehicle'; delete classes.Person; }), solution);
-    const result = await tryFix(graph(), missing, await start(), options());
-    expect(result).toMatchObject({ solved: true, attempts: 2, reasons: [expect.stringContaining('the class Person')] });
+    const result = await tryFix(graph(), [missing], fixWithAi, await start(), options());
+    expect(result).toMatchObject({ attempts: 2, doubts: [], reasons: [expect.stringContaining('the class Person')] });
     expect(sent('generate')[1].prompt).toContain('It removed the class Person');
   });
 
-  it('gives up after two attempts and tells why', async () => {
+  it('leaves the decision to the user after two attempts, and tells the doubts', async () => {
     problems = ({ meaning, class_targets }) => (meaning ? [] : class_targets.map((id: string) =>
       ({ kind: 'class', id, status: 'red', issue: 'wrong_description', reason: 'No.', operation: 'FixClassDescription' })));
     const checked = await start();
     problems = ({ meaning, classes }) => (meaning ? classes.filter(({ name }: any) => name === 'Truck').map(({ id }: any) =>
       ({ kind: 'class', id, status: 'yellow', issue: 'misplaced_attribute', reason: 'No.', operation: 'FixInconsistencies' })) : []);
     answers.push(solution, solution);
-    const result = await tryFix(graph(), missing, checked, options());
-    expect(result).toMatchObject({ solved: false, attempts: 2, reasons: [expect.stringContaining('new problems'), expect.stringContaining('new problems')] });
+    const result = await tryFix(graph(), [missing], fixWithAi, checked, options());
+    expect(result.proposal?.changes).toHaveLength(1);
+    expect(result).toMatchObject({ attempts: 2, doubts: [expect.stringContaining('new problems')], reasons: [expect.stringContaining('new problems'), expect.stringContaining('new problems')] });
+  });
+
+  it('shows each answer before checking it, and stops trying once the user is waiting', async () => {
+    const wrong = answer((classes) => { classes.Truck.is_a = 'Vehicle'; delete classes.Person; });
+    const checked = await start();
+    const shown: (number | undefined)[] = [];
+    answers.push(wrong, solution);
+    await tryFix(graph(), [missing], fixWithAi, checked, { ...options(), onProposal: (proposal) => shown.push(proposal?.changes.length) });
+    expect(shown).toEqual([undefined, 4, undefined, 1]);
+
+    answers.push(wrong);
+    let attempts = 2;
+    const result = await tryFix(graph(), [missing], fixWithAi, checked, { ...options(), attempts: () => attempts, onProposal: (proposal) => { if (proposal) attempts = 1; } });
+    expect(result).toMatchObject({ attempts: 1, doubts: [expect.stringContaining('the class Person')] });
+  });
+
+  it('keeps the doubts about the answer that the user sees for the next request', async () => {
+    const checked = await start();
+    // The second answer is worse: the first one is proposed
+    answers.push(answer((classes) => { classes.Truck.is_a = 'Vehicle'; delete classes.Person; }), answer((classes) => { delete classes.Person; }));
+    const { doubts, discarded } = await tryFix(graph(), [missing], fixWithAi, checked, options());
+    expect(doubts).toEqual([expect.stringContaining('the class Person')]);
+    expect(discarded).toHaveLength(2);
+    expect(discarded![1]).toContain(doubts.join(' '));
+    expect(discarded![0]).toContain('does not inherit from Vehicle yet');
+
+    answers.push(solution);
+    await tryFix(graph(), [missing], { ...fixWithAi, discarded } as Action, checked, options());
+    const { prompt } = sent('generate').pop()!;
+    expect(prompt.indexOf(discarded![1])).toBeGreaterThan(prompt.indexOf(discarded![0]));
+  });
+
+  it('tells the model which ontologies are not available', async () => {
+    const checked = await start();
+    answers.push(answer((classes) => { classes.Truck.annotations = { annotators: 'sqlite:obo:ctao' }; }), solution);
+    const { reasons } = await tryFix(graph(), [missing], fixWithAi, checked, options());
+    expect(reasons).toEqual([expect.stringContaining('ontologies that are not available: ctao')]);
+    expect(sent('generate')[1].prompt).toContain('not available: ctao');
   });
 
   it('does not accept an empty, invalid or missing answer', async () => {
     const checked = await start();
     answers.push(answer(), 'classes: 3');
-    expect(await tryFix(graph(), missing, checked, options()))
-      .toMatchObject({ solved: false, reasons: ['The answer did not change the schema.', 'The answer was not a valid schema.'] });
+    expect(await tryFix(graph(), [missing], fixWithAi, checked, options()))
+      .toMatchObject({ attempts: 2, reasons: ['The answer did not change the schema.', 'The answer was not a valid schema.'] });
     answers.push(502, 502);
-    expect(await tryFix(graph(), missing, checked, options()))
-      .toMatchObject({ solved: false, reasons: ['The model is not available.', 'The model is not available.'] });
+    expect(await tryFix(graph(), [missing], fixWithAi, checked, options()))
+      .toMatchObject({ attempts: 2, reasons: ['The model is not available.', 'The model is not available.'] });
   });
 
   it('removes what is wrong without asking the model', async () => {
@@ -188,9 +240,9 @@ describe('Try and check', () => {
       severity: 'Warning', issue: 'repeated_relationship', subject: 'owns', message: 'Repeated.', entity: { kind: 'relationship', id: 'n2' }, related: ['n0'],
       monitorKey: 'r', fixes: [removeRelationship(g.relationships[2], 'Delete relationship')], operations: missing.operations,
     };
-    const result = await tryFix(g, repeated, await checkSchema(g, { verdicts: new Map(), compared: new Set(), concerns: [] }, options()), options());
-    expect(result).toMatchObject({ solved: true, label: 'Delete relationship' });
-    expect(result.solved && result.proposal.after.relationships.map(({ type }) => type)).toEqual(['drives', 'owns']);
+    const result = await tryFix(g, [repeated], { label: 'Delete', fix: repeated.fixes[0] }, await checkSchema(g, { verdicts: new Map(), compared: new Set(), concerns: [] }, options()), options());
+    expect(result.doubts).toEqual([]);
+    expect(result.proposal?.after.relationships.map(({ type }) => type)).toEqual(['drives', 'owns']);
     expect(sent('generate')).toEqual([]);
   });
 
@@ -198,7 +250,7 @@ describe('Try and check', () => {
     const checked = await start();
     const stop = controller();
     stop.abort();
-    await expect(tryFix(graph(), missing, checked, options(stop.signal))).rejects.toThrow('Stopped.');
+    await expect(tryFix(graph(), [missing], fixWithAi, checked, options(stop.signal))).rejects.toThrow('Stopped.');
     expect(requests).toEqual([]);
   });
 });

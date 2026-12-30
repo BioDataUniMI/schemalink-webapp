@@ -52,7 +52,9 @@ export enum CommandKind {
   CoverQuestions,
   MergeEquivalentClasses,
   SpecializeClassOntology,
-  AnnotateSchemaDescription
+  AnnotateSchemaDescription,
+  SuggestSchemaName,
+  FixRelationshipAttributesDescription
 }
 
 interface Command {
@@ -184,6 +186,10 @@ interface SpecializeClassOntology extends Command {
   nodes: string[];
 }
 
+interface SuggestSchemaName extends Command {
+  kind: CommandKind.SuggestSchemaName;
+}
+
 interface AnnotateSchemaDescription extends Command {
   kind: CommandKind.AnnotateSchemaDescription;
 }
@@ -263,6 +269,10 @@ interface FixRelationshipAttributesName extends Command {
   nodes: string;
 }
 
+interface FixRelationshipAttributesDescription extends Command {
+  kind: CommandKind.FixRelationshipAttributesDescription;
+}
+
 interface FixRelationshipAttributesType extends Command {
   kind: CommandKind.FixRelationshipAttributesType;
   nodes: string;
@@ -338,6 +348,7 @@ export type CommandType =
   | GenerateSubschemaGuidelines
   | GenerateSchemaGuidelines
   | AnnotateSchemaDescription
+  | SuggestSchemaName
   | AnnotateRelationshipOntology
   | AnnotateRelationshipExample
   | AnnotateRelationshipDescription
@@ -345,6 +356,7 @@ export type CommandType =
   | FixRelationshipDescription
   | FixRelationshipAttributesName
   | FixRelationshipAttributesType
+  | FixRelationshipAttributesDescription
   | FixRelationshipOntology
   | FixRelationshipExample
   | AnnotateClassOntology
@@ -542,6 +554,11 @@ Return only a clear description consistent with the relationship semantics.`;
 Rename them better to reflect their role and context within the class and the schema.
 Ensure the new names enhance clarity and preserve the intended meaning.
 Return ONLY the yaml code chunk containing the updated relationship named ${command.relationships}Relationship.`;
+    case CommandKind.FixRelationshipAttributesDescription:
+      return `${INTRO}if you retain it necessary, update the description of the attributes belonging to the relationship named ${command.relationships}Relationship.
+Refine it to reflect the role and context of the attributes within the relationship and the schema.
+Ensure the new descriptions enhance clarity and preserve the intended meaning.
+Return ONLY the yaml code chunk containing the updated relationship named ${command.relationships}Relationship.`;
     case CommandKind.FixRelationshipAttributesType:
       return `${INTRO}review the attributes within the relationship named ${command.relationships}Relationship and, if necessary, fix/improve/update their types to better reflect their intended semantics.
 Consider the range: slot within an attribute in the context to better understand how to fix the type.
@@ -614,6 +631,8 @@ DO NOT name any class or relationship of the schema: each has its own annotation
     case CommandKind.MergeEquivalentClasses:
       return `Merge the classes that are different names for the same concept${command.nodes.length ? `, among: ${command.nodes.join(', ')}` : ''}.
 Keep the attributes and relationships of all of them.`;
+    case CommandKind.SuggestSchemaName:
+      return `Suggest a short name for the schema, which tells what it is about.`;
     case CommandKind.AnnotateSchemaDescription:
       return `Write the description of the schema: its domain and the knowledge that it represents.`;
     case CommandKind.SpecializeClassOntology:

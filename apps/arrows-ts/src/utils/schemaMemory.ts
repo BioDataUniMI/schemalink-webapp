@@ -215,8 +215,8 @@ export const useSchemaMemory = (user: { username?: string } | null | undefined, 
   }, [key, schemaId, update, send]);
 
   const decisions = memory?.decisions;
-  /** The problems that must not be reported again. */
-  const settled = useMemo(() => new Set((decisions ?? []).filter(({ outcome }) => outcome !== 'accepted').map(({ problem }) => problem)), [decisions]);
+  /** The problems that must not be reported again. A rejected correction does not make its problem acceptable. */
+  const settled = useMemo(() => new Set((decisions ?? []).filter(({ outcome }) => outcome === 'ignored').map(({ problem }) => problem)), [decisions]);
 
   return {
     ready, error, settled, key,

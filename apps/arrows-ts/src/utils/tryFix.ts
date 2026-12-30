@@ -1,11 +1,10 @@
-import { Graph, Node, Ontology } from '@neo4j-arrows/model';
+import { CommandKind, Graph, Node, Ontology, Relationship } from '@neo4j-arrows/model';
 import { toAttributeName, toClassName } from '@neo4j-arrows/linkml';
-import { solvingRequest } from './intelligentOperations';
 import { Finding, ancestorsOf, inherits, inspectSchema } from './schemaChecks';
-import { ontologyId } from './schemaFixes';
+import { Fix, ontologyId } from './schemaFixes';
 import { Concern, contentKey, meaningKey } from './schemaMeaning';
 import { Verdicts, monitorFindings, runChecks, summarizeSchema } from './schemaMonitor';
-import { diffGraphs, previewChanges } from './schemaPreview';
+import { SCHEMA_NAME, diffGraphs, previewChanges } from './schemaPreview';
 import { InvalidProposal, Proposal, proposeChanges } from './schemaProposal';
 
 /** What the monitor already knows, so that only what changes is checked again. */
@@ -22,6 +21,12 @@ export interface TryOptions {
   separation: number;
   ignored: ReadonlySet<string>;
   signal: AbortSignal;
+  // What the user said about earlier corrections
+  notes?: string;
+  // How many times to ask the model before leaving the decision to the user. It can change in the meantime.
+  attempts?: () => number;
+  // Called as soon as there is a proposal, before it is checked, and without one when it is discarded
+  onProposal?: (proposal?: Proposal) => void;
 }
 
 export interface Checked {
@@ -29,21 +34,43 @@ export interface Checked {
   known: Known;
 }
 
-export type Attempt =
-  // The follow-ups are problems that were hidden or that come next: they do not depend on this correction
-  | { solved: true; attempts: number; label: string; proposal: Proposal; checked: Checked; reasons: string[]; followUps: string[] }
-  | { solved: false; attempts: number; reasons: string[] };
+/** A way to solve some problems: a certain change, or a request to a model. */
+export type Action = { label: string } & (
+  | { fix: Fix }
+  | {
+    kind: CommandKind; prompt: string; nodes: Node[]; relationships: Relationship[];
+    // The answers that were already discarded, as the model must know them, and the doubts about the one that the user saw
+    discarded?: string[]; because?: string[];
+  }
+);
+
+export interface Outcome {
+  // Undefined if no answer was usable: the reasons tell why
+  proposal?: Proposal;
+  // What is known of the schema that it leads to
+  checked?: Checked;
+  // What the checks have against it. The user decides.
+  doubts: string[];
+  // Problems that were hidden or that come next: they do not depend on this correction
+  followUps: string[];
+  attempts: number;
+  // Why the other answers were discarded
+  reasons: string[];
+  // For another request: all the discarded answers, the proposed one last
+  discarded?: string[];
+}
 
 const MAX_ATTEMPTS = 2;
+const STILL_THERE = 'The problem is still there.';
 
 const stopIfAborted = (signal: AbortSignal) => {
   if (signal.aborted) throw new DOMException('Stopped.', 'AbortError');
 };
 
 /** Every problem of a schema: the certain ones and, for what is not known yet, those that the model finds. */
-export const checkSchema = async (graph: Graph, known: Known, { username, ontologies, ignored, signal }: TryOptions): Promise<Checked> => {
+export const checkSchema = async (graph: Graph, known: Known, { username, ontologies, ignored, signal, diagramName }: TryOptions): Promise<Checked> => {
   let next = known;
-  await runChecks(summarizeSchema(graph), known, {
+  await runChecks(summarizeSchema(graph, diagramName), known, {
     username, ignored, signal,
     onVerdicts: (verdicts) => { next = { ...next, verdicts }; },
     onCompared: (keys, concerns) => {
@@ -52,19 +79,19 @@ export const checkSchema = async (graph: Graph, known: Known, { username, ontolo
   });
   stopIfAborted(signal);
   return {
-    findings: [...inspectSchema(graph, { kind: 'schema' }, ontologies).findings, ...monitorFindings(graph, next.verdicts, next.concerns, ignored).findings],
+    findings: [...inspectSchema(graph, { kind: 'schema' }, ontologies).findings, ...monitorFindings(graph, next.verdicts, next.concerns, ignored, diagramName).findings],
     known: next,
   };
 };
 
 type Kind = 'class' | 'relationship';
 // A class and a relationship can have the same id
-const keyOf = (kind: Kind, id: string) => `${kind}|${id}`;
+export const keyOf = (kind: Kind, id: string) => `${kind}|${id}`;
 
 /** For each entry of the second schema, the key of the same one in the first. */
-type Ids = ReadonlyMap<string, string>;
+export type Ids = ReadonlyMap<string, string>;
 
-const matchEntries = (before: Graph, after: Graph): Ids => {
+export const matchEntries = (before: Graph, after: Graph): Ids => {
   const { nodeIds, relationshipIds } = diffGraphs(before, after);
   return new Map([
     ...[...nodeIds].map(([id, old]): [string, string] => [keyOf('class', id), keyOf('class', old)]),
@@ -113,16 +140,8 @@ const carryOver = (before: Graph, after: Graph, original: Ids, touched: Readonly
 
 // Problems that can only be solved by removing one of the entries that they are about
 const REMOVABLE = new Set(['same_meaning', 'repeated_relationship', 'only_a_value', 'single_instance', 'implausible', 'wrong_direction']);
-// Problems that are solved by removing something, without a model
-const DIRECT = new Set(['repeated_relationship', 'unrelated_ontology', 'wrong_example']);
-// Problems whose corrections proved to be reliable. The others are for the user.
-const RELIABLE = new Set([
-  ...DIRECT, 'missing_parent', 'same_meaning', 'hidden_relationship', 'vague_description', 'wrong_description', 'wrong_attribute_type',
-]);
-
-export const canTryToFix = ({ issue, severity, entity }: Finding) =>
-  severity !== 'Note' && entity.kind !== 'schema' && RELIABLE.has(issue ?? '');
-
+// Problems that are solved without a model
+export const DIRECT = new Set(['missing_parent', 'repeated_relationship', 'repeated_attribute', 'unrelated_ontology', 'wrong_example']);
 /** Whether a problem is about this attribute, so that its correction can remove it. */
 const isAbout = ({ issue, values, message }: Finding, attribute: string) =>
   issue === 'hidden_relationship' ? (values ?? []).some((value) => toAttributeName(value) === attribute)
@@ -228,8 +247,12 @@ const changedAspects = (before: Graph, after: Graph, original: Ids, kind: Kind, 
 
 /** Whether a new problem was only hidden before, or is the natural next step, so it says nothing against the correction. */
 const comesNext = (solved: Finding, found: Finding, message: string, changed: Set<Aspect> | undefined): boolean => {
+  // Nothing is lost by removing it, for example after a class gets a parent with the same attribute
+  if (found.issue === 'repeated_attribute') return true;
   const same = found.entity.kind === solved.entity.kind && !!changed;
   if (same && solved.issue === 'missing_parent') {
+    // An instance is not a kind of its class
+    if (found.issue === 'single_instance') return false;
     // With a parent, the ontologies that both have become a repetition
     if (!found.issue && found.field === 'ontologies' && changed.has('parents')) return true;
     // The model confirmed this parent in two ways, so a hasty check does not count
@@ -263,7 +286,7 @@ export const judge = (before: Graph, after: Graph, finding: Finding, earlier: Fi
   });
   return {
     reasons: [
-      ...(evident || remaining.length ? [`The problem is still there. ${evident || remaining[0].message}`] : []),
+      ...(evident || remaining.length ? [`${STILL_THERE} ${evident || `${finding.subject}: ${remaining[0].message}`}`] : []),
       ...(lost.length ? [`It removed ${lost.join(', ')}.`] : []),
       ...(created.length ? [`It created new problems. ${created.join(' ')}`] : []),
     ],
@@ -271,52 +294,94 @@ export const judge = (before: Graph, after: Graph, finding: Finding, earlier: Fi
   };
 };
 
+/** The verdict on a correction of more problems: what one of them explains is not a loss. */
+export const judgeAll = (before: Graph, after: Graph, findings: Finding[], earlier: Finding[], later: Finding[]) => {
+  const verdicts = findings.map((finding) => judge(before, after, finding, earlier, later));
+  const isLeft = (reason: string) => reason.startsWith(STILL_THERE);
+  return {
+    reasons: [...new Set(verdicts.flatMap(({ reasons }) => reasons))]
+      .filter((reason) => isLeft(reason) || verdicts.every(({ reasons }) => reasons.includes(reason))),
+    followUps: [...new Set(verdicts.flatMap(({ followUps }) => followUps))],
+  };
+};
+
+/** A discarded answer, so that the model can keep what was right and change the rest. */
+const describeAnswer = (reason: string, proposal?: Proposal) => {
+  const changes = proposal ? [
+    ...[...(proposal.renamed ? [{ label: SCHEMA_NAME, ...proposal.renamed }] : []), ...proposal.schemaChanges].map((field) => ({ title: 'Schema', status: 'modified', fields: [field] })), ...proposal.changes,
+  ].map(({ title, status, fields }) => `- ${status} ${title}${fields.map(({ label, after }) => `; ${label}: ${(label === 'Ontologies' && after?.split(', ').map((id) => `sqlite:obo:${id}`).join(', ')) || after || 'none'}`).join('')}`).join('\n') : '';
+  return `${changes ? `It proposed:\n${changes.slice(0, 2000)}\n` : ''}What is wrong with it: ${reason}`;
+};
+
+const withDiscarded = (prompt: string, discarded: string[]) => (discarded.length ? [
+  prompt, 'These answers to the same request were discarded.', ...discarded.slice(-3).map((answer, index) => `Answer ${index + 1}. ${answer}`),
+  'Give a better answer. Change everything that is wrong in them, do not propose it again, and keep what is right.',
+].join('\n\n') : prompt);
+
 /**
- * Try to solve a problem on a copy of the schema, and check the result. A second attempt knows what was wrong with the first.
+ * Try to solve some problems on a copy of the schema, and check the result. A second attempt knows what was wrong with the first.
  * Rejects only if the user stops it or the checks are not available.
  */
-export const tryFix = async (graph: Graph, finding: Finding, { findings: earlier, known }: Checked, options: TryOptions): Promise<Attempt> => {
+export const tryFix = async (graph: Graph, findings: Finding[], action: Action, { findings: earlier, known }: Checked, options: TryOptions): Promise<Outcome> => {
   const { diagramName, ontologies, separation, signal } = options;
-  const reasons: string[] = [];
   const check = async (proposal: Proposal) => {
     const original = matchEntries(graph, proposal.after);
     const start = carryOver(graph, proposal.after, original, touchedEntries(graph, proposal, original), known);
-    const checked = await checkSchema(proposal.after, start, options);
-    return { checked, ...judge(graph, proposal.after, finding, earlier, checked.findings) };
+    const checked = await checkSchema(proposal.after, start, { ...options, diagramName: proposal.diagramName });
+    const { reasons: doubts, followUps } = judgeAll(graph, proposal.after, findings, earlier, checked.findings);
+    return { proposal, checked, doubts, followUps };
   };
 
-  const [removal] = DIRECT.has(finding.issue ?? '') ? finding.fixes : [];
-  if (removal) {
-    const after = removal.apply(graph);
+  if ('fix' in action) {
+    const after = action.fix.apply(graph);
     const proposal: Proposal = { ...previewChanges(graph, graph, after), after, diagramName, changed: true };
-    const { checked, reasons: wrong, followUps } = await check(proposal);
-    return wrong.length
-      ? { solved: false, attempts: 1, reasons: [wrong.join(' ')] }
-      : { solved: true, attempts: 1, label: removal.label, proposal, checked, reasons, followUps };
+    options.onProposal?.(proposal);
+    return { ...await check(proposal), attempts: 1, reasons: [] };
   }
 
-  const operation = finding.operations?.[0];
-  if (!operation) return { solved: false, attempts: 0, reasons: ['No operation can solve it.'] };
-  const { kind, label } = operation;
-  const { prompt, nodes, relationships } = solvingRequest(graph, finding, kind);
-  for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
-    const last = reasons[reasons.length - 1];
-    const text = last ? `${prompt}\n\nAnother answer was discarded for this reason. Do not repeat the mistake: ${last}` : prompt;
+  const { kind, nodes, relationships } = action;
+  const prompt = [action.prompt, options.notes].filter(Boolean).join('\n\n');
+  const attempts = options.attempts ?? (() => MAX_ATTEMPTS);
+  const reasons: string[] = [];
+  const discarded = [...(action.discarded ?? [])];
+  let best: (Awaited<ReturnType<typeof check>> & { described: string }) | undefined;
+  const discard = (reason: string, proposal?: Proposal) => {
+    const described = describeAnswer(reason, proposal);
+    reasons.push(reason);
+    discarded.push(described);
+    return described;
+  };
+  let attempt = 0;
+  while (attempt < attempts()) {
+    attempt++;
+    options.onProposal?.();
     let proposal: Proposal;
     try {
-      proposal = await proposeChanges(text, { kind, graph, diagramName, ontologies, separation, nodes, relationships }, { signal, quiet: true });
+      proposal = await proposeChanges(withDiscarded(prompt, discarded), { kind, graph, diagramName, ontologies, separation, nodes, relationships }, { signal, quiet: true });
     } catch (error) {
       stopIfAborted(signal);
-      reasons.push(error instanceof InvalidProposal ? 'The answer was not a valid schema.' : (error as Error).message);
+      if (error instanceof InvalidProposal) discard('The answer was not a valid schema.');
+      else reasons.push((error as Error).message);
       continue;
     }
+    const { unavailable } = proposal;
+    const leftOut = unavailable ? [`It chose ontologies that are not available: ${unavailable.join(', ')}.`] : [];
     if (!proposal.changed) {
-      reasons.push('The answer did not change the schema.');
+      discard(['The answer did not change the schema.', ...leftOut].join(' '));
       continue;
     }
-    const { checked, reasons: wrong, followUps } = await check(proposal);
-    if (!wrong.length) return { solved: true, attempts: attempt, label, proposal, checked, reasons, followUps };
-    reasons.push(wrong.join(' '));
+    options.onProposal?.(proposal);
+    const checked = await check(proposal);
+    // What was left out matters only if something is missing
+    const result = checked.doubts.length ? { ...checked, doubts: [...checked.doubts, ...leftOut] } : checked;
+    if (!result.doubts.length) return { ...result, attempts: attempt, reasons };
+    const described = discard(result.doubts.join(' '), proposal);
+    // The user may be reading the last one already
+    if (!best || result.doubts.length <= best.doubts.length || attempts() < attempt) best = { ...result, described };
   }
-  return { solved: false, attempts: MAX_ATTEMPTS, reasons };
+  const { described, ...shown } = best ?? { doubts: [], followUps: [], described: undefined };
+  return {
+    ...shown, attempts: attempt, reasons,
+    discarded: described ? [...discarded.filter((answer) => answer !== described), described] : discarded,
+  };
 };

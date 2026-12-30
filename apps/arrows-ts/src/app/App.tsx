@@ -1,4 +1,5 @@
 import React, { Component } from 'react';
+import { Icon } from 'semantic-ui-react';
 import GraphContainer from '../containers/GraphContainer';
 import { connect } from 'react-redux';
 import withKeybindings, { ignoreTarget } from '../interactions/Keybindings';
@@ -38,7 +39,6 @@ import { ArrowsState } from '../reducers';
 import { Dispatch } from 'redux';
 import GptExplanationModal from '../components/GptExplanationModal';
 import OnboardingTour, { isTourDone } from '../components/OnboardingTour';
-import anacletoLogo from '../images/anacleto_lab_logo.png';
 import KeyboardShortcutsOverlay from '../components/KeyboardShortcutsOverlay';
 import TemplatesModal from '../components/TemplatesModal';
 
@@ -247,8 +247,8 @@ class App extends Component<AppProps, AppState> {
             </aside>
           )}
         </section>
-        </SchemaMonitorProvider>
         {import.meta.env.VITE_OPENAI_ENABLED && <ContextMenu userData={this.props.userData} />}
+        </SchemaMonitorProvider>
         {import.meta.env.VITE_OPENAI_ENABLED && <GptModal />}
         {import.meta.env.VITE_OPENAI_ENABLED && <GptExplanationModal />}
 
@@ -264,12 +264,12 @@ class App extends Component<AppProps, AppState> {
           onClose={() => this.setState({ templatesOpen: false })}
         />
 
-        {/* AnacletoLAB badge */}
+        {/* BioData badge */}
         <a
-          href="https://anacletolab.di.unimi.it/"
+          href="https://github.com/BioDataUniMI"
           target="_blank"
           rel="noopener noreferrer"
-          title="AnacletoLAB — Computational Biology and Bioinformatics, University of Milan"
+          title="BioData, University of Milan"
           style={{
             position: 'fixed', bottom: '14px', left: '14px', zIndex: 9999,
             display: 'inline-flex', alignItems: 'center', gap: '7px',
@@ -291,15 +291,10 @@ class App extends Component<AppProps, AppState> {
             (e.currentTarget as HTMLAnchorElement).style.boxShadow = '0 2px 8px rgba(0,0,0,0.10)';
           }}
         >
-          {/* AnacletoLAB logo */}
-          <img
-            src={anacletoLogo}
-            alt="AnacletoLAB"
-            style={{ width: '22px', height: '22px', borderRadius: '4px', objectFit: 'contain', flexShrink: 0 }}
-          />
+          <Icon name="github" size="large" style={{ margin: 0, color: '#0f172a' }} />
           <span style={{ display: 'flex', flexDirection: 'column', lineHeight: 1.25 }}>
             <span style={{ fontSize: '10px', fontWeight: 700, color: '#0f172a', letterSpacing: '0.01em' }}>
-              Built at AnacletoLAB
+              Built at BioData
             </span>
             <span style={{ fontSize: '9px', color: '#64748b', fontWeight: 400 }}>
               University of Milan

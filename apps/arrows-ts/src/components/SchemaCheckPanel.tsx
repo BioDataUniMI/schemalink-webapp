@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { AiProgress } from './AiProgress';
 import { Button, Icon } from 'semantic-ui-react';
 import { CommandKind, Graph } from '@neo4j-arrows/model';
 import { reviewSchema } from '@neo4j-arrows/api';
@@ -7,6 +8,7 @@ import { Concern, concernFindings, toConcerns } from '../utils/schemaMeaning';
 import { SchemaMemory } from '../utils/schemaMemory';
 import { summarizeSchema } from '../utils/schemaMonitor';
 import { Fix } from '../utils/schemaFixes';
+import { PastDecisions } from './PastDecisions';
 import { operationDenied, recordOperation, useSolveFinding } from '../utils/intelligentOperations';
 
 export const SEVERITY = {
@@ -38,37 +40,18 @@ interface Props {
   onClose: () => void;
 }
 
-const OUTCOMES = { accepted: 'Applied', rejected: 'Rejected', ignored: 'Ignored' } as const;
-
-/** What the user decided before, which can be changed. */
-const PastDecisions = ({ memory: { decisions, error, undo } }: { memory: SchemaMemory }) => {
-  if (!decisions.length) return null;
-  return (
-    <details style={{ borderTop: '1px solid #e6e8eb', padding: '10px 0' }}>
-      <summary style={{ cursor: 'pointer' }}>{decisions.length} past decision{decisions.length === 1 ? '' : 's'}</summary>
-      {error && <p role="alert" style={{ margin: '8px 0 0', color: '#b45309' }}>{error}</p>}
-      <ul aria-label="Past decisions" style={{ listStyle: 'none', margin: '8px 0 0', padding: 0 }}>
-        {decisions.map(({ problem, subject, message, outcome, reason, date }) => (
-          <li key={problem} style={{ display: 'flex', gap: 8, alignItems: 'flex-start', padding: '8px 0', borderTop: '1px solid #e6e8eb' }}>
-            <div style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>
-              <strong>{subject}</strong>
-              <div>{message}</div>
-              <small style={{ color: '#64748b' }}>
-                {OUTCOMES[outcome]} on {new Date(date).toLocaleDateString()}{reason ? `: ${reason}` : ''}
-              </small>
-            </div>
-            <Button size="mini" basic content="Undo" style={{ margin: 0 }}
-              title={outcome === 'accepted' ? 'Forget this decision. The schema does not change.' : 'Forget this decision, so that the problem is reported again'}
-              onClick={() => undo(problem)} />
-          </li>
-        ))}
-      </ul>
-    </details>
-  );
+/** The place of the report, and of the plan. */
+export const PANEL_STYLE: React.CSSProperties = {
+  position: 'absolute', top: MARGIN, left: MARGIN, zIndex: 10, width: PANEL_WIDTH, maxWidth: `calc(100% - ${2 * MARGIN}px)`,
+  // Leave the badge in the bottom corner visible
+  maxHeight: 'calc(100% - 76px)', display: 'flex', flexDirection: 'column',
+  background: 'white', border: '1px solid #d4d4d5', borderRadius: 8, boxShadow: '0 4px 18px rgba(0,0,0,0.14)',
 };
 
 export function SchemaCheckPanel({ report, graph, target, monitored, username, onFix, onIgnore, ignored, memory, onFocus, onShowAll, onClose }: Props) {
   const [reviewing, setLoading] = useState(false);
+  // The part of the schema being reviewed, and how many there are
+  const [part, setPart] = useState<[number, number]>();
   // Undefined until the user asks for it
   const [review, setReview] = useState<Concern[]>();
   const [error, setError] = useState('');
@@ -115,7 +98,9 @@ export function SchemaCheckPanel({ report, graph, target, monitored, username, o
       }
       const schema = summarizeSchema(graph);
       const found: Concern[] = [];
+      const parts = Math.ceil(Math.max(classes.length, links.length) / REVIEW_BATCH);
       for (let start = 0; start < Math.max(classes.length, links.length); start += REVIEW_BATCH) {
+        setPart([start / REVIEW_BATCH + 1, parts]);
         const targets = [classes, links].map((entries) => entries.slice(start, start + REVIEW_BATCH).map(({ id }) => id));
         found.push(...toConcerns(await reviewSchema(username, schema,
           { classes: targets[0], relationships: targets[1] }, import.meta.env.VITE_OPENAI_REVIEW_ENDPOINT), schema));
@@ -125,6 +110,7 @@ export function SchemaCheckPanel({ report, graph, target, monitored, username, o
     } catch {
       setError('Could not complete the semantic review. The structural checks are still available.');
     } finally {
+      setPart(undefined);
       setLoading(false);
     }
   }
@@ -172,12 +158,7 @@ export function SchemaCheckPanel({ report, graph, target, monitored, username, o
   return (
     <section
       aria-label="Detect inconsistencies"
-      style={{
-        position: 'absolute', top: MARGIN, left: MARGIN, zIndex: 10, width: PANEL_WIDTH, maxWidth: `calc(100% - ${2 * MARGIN}px)`,
-        // Leave the badge in the bottom corner visible
-        maxHeight: 'calc(100% - 76px)', display: 'flex', flexDirection: 'column',
-        background: 'white', border: '1px solid #d4d4d5', borderRadius: 8, boxShadow: '0 4px 18px rgba(0,0,0,0.14)',
-      }}
+      style={PANEL_STYLE}
     >
       <header style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '12px 14px 8px' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -212,14 +193,19 @@ export function SchemaCheckPanel({ report, graph, target, monitored, username, o
             ? <ul style={list}>{concerns.map((finding, index) => row(finding, index))}</ul>
             : <p style={{ color: '#64748b' }}>{review.length ? 'Nothing left to review.' : 'The model found nothing to correct.'}</p>}
         </>}
-        {target.kind === 'schema' && <PastDecisions memory={memory} />}
+        {target.kind === 'schema' && <PastDecisions memory={memory} outcomes={['ignored']} title="Ignored problems" />}
       </div>
       {!empty && (
         <footer style={{ padding: '10px 14px', borderTop: '1px solid #e6e8eb' }}>
+          {part && (
+            <AiProgress key={part[0]} kind="review">
+              Reviewing what the schema means{part[1] > 1 ? `, part ${part[0]} of ${part[1]}` : ''}…
+            </AiProgress>
+          )}
           {error && <p role="alert" style={{ color: '#b91c1c', marginBottom: 8 }}>{error}</p>}
           {username ? (
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-              <Button size="tiny" loading={loading} disabled={loading} onClick={checkMeaning} style={{ margin: 0 }}
+              <Button size="tiny" loading={reviewing || starting} disabled={loading} onClick={checkMeaning} style={{ margin: 0 }}
                 title="Look for contradictions and gaps in what the schema means, with an operation to solve each one. Uses one intelligent operation."
                 content={review ? 'Review again' : 'Review with AI'} />
               <Button size="tiny" primary icon="magic" content="Fix with AI" disabled={loading || !corrections} style={{ margin: 0 }}

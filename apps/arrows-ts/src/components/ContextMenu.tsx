@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { connect } from 'react-redux';
 import { Dispatch } from 'redux';
 import { ArrowsState } from '../reducers';
@@ -26,6 +26,7 @@ import {
 import {
   hideContextMenu,
   showSchemaCheck,
+  showSchemaPlan,
   showGptExplanationModal,
   showGptModal,
 } from '../actions/applicationDialogs';
@@ -43,10 +44,12 @@ import { nodeSeparation } from '../actions/import';
 import { Callback, ImportGraph, defaultCallbackFactory, getReadableRelationshipNames } from './GptModal';
 import { renameDiagram } from '../actions/diagramName';
 
-import { CheckTarget, ancestorsWithSameOntologies } from '../utils/schemaChecks';
+import { CheckTarget, ancestorsWithSameOntologies, inspectSchema } from '../utils/schemaChecks';
+import { menuTarget } from '../utils/menuActions';
 import { QuestionsModal } from './QuestionsModal';
 import { Rearrangement, rearrange } from '../utils/rearrange';
 import { RearrangeModal } from './RearrangeModal';
+import { SchemaMonitorContext } from './SchemaMonitor';
 import { ImageInfo } from '@neo4j-arrows/graphics';
 
 enum Method {
@@ -84,6 +87,10 @@ interface ActionKind {
   label?: string;
   callback?: Callback;
   commandKind: CommandKind;
+  // What to ask, if it is not the usual request of the operation
+  prompt?: string;
+  // To add to the usual request
+  hint?: string;
 }
 
 interface ContextMenuProps {
@@ -99,6 +106,7 @@ interface ContextMenuProps {
   relationships: Relationship[];
   onClose: () => void;
   openSchemaCheck: (target: CheckTarget) => void;
+  openSchemaPlan: () => void;
   ontologies: Ontology[];
   onSaveOntology: (selection: EntitySelection, ontologies: Ontology[]) => void;
   openGtpExplanationModal: (explanation: string) => void;
@@ -124,6 +132,7 @@ const ContextMenu = ({
   importNodesAndRelationships,
   onClose,
   openSchemaCheck,
+  openSchemaPlan,
   ontologies,
   onSaveOntology,
   open,
@@ -139,6 +148,7 @@ const ContextMenu = ({
   y,
   setDiagramName,
 }: ContextMenuProps) => {
+  const watch = useContext(SchemaMonitorContext);
   const [askingQuestions, setAskingQuestions] = useState(false);
   const [questions, setQuestions] = useState('');
   const [rearrangement, setRearrangement] = useState<Rearrangement | null>();
@@ -158,7 +168,7 @@ const ContextMenu = ({
           FixClassName: {allowed: false, reason: "You must register to request intelligent operations."},
           FixClassOntology: {allowed: false, reason: "You must register to request intelligent operations."},
           FixRelationshipCardinality: {allowed: false, reason: "You must register to request intelligent operations."},
-          ...Object.fromEntries(["AnnotateSchemaDescription", "CheckQuestions", "MergeEquivalentClasses", "SpecializeClassOntology"].map((operation) =>
+          ...Object.fromEntries(["AnnotateSchemaDescription", "SuggestSchemaName", "CheckQuestions", "MergeEquivalentClasses", "SpecializeClassOntology"].map((operation) =>
             [operation, {allowed: false, reason: "You must register to request intelligent operations."}])),
           OpenGPTDialog: {allowed: false, reason: "You must register to request intelligent operations."},
           ReifyClass: {allowed: false, reason: "You must register to request intelligent operations."},
@@ -235,7 +245,7 @@ const ContextMenu = ({
     return nodes.length ? Selection.CLASS : Selection.RELATIONSHIP;
   };
 
-  const defaultCallback = (kind: CommandKind): Callback =>
+  const defaultCallback = (kind: CommandKind, about = { nodes, relationships }): Callback =>
     defaultCallbackFactory(
       kind,
       ontologies,
@@ -244,8 +254,8 @@ const ContextMenu = ({
       clearGraph,
       importNodesAndRelationships,
       setDiagramName,
-      nodes,
-      relationships,
+      about.nodes,
+      about.relationships,
       diagramName
     );
 
@@ -302,6 +312,11 @@ const ContextMenu = ({
     action: Action.GUIDELINES,
     commandKind,
     label: 'Extraction guidelines',
+  });
+  // The same operations also rewrite the guidelines that they find
+  const fixGuidelines = (commandKind: CommandKind): ActionKind => ({
+    ...extractionGuidelines(commandKind),
+    hint: 'Correct the current ones: replace what is not a rule, what contradicts another rule or what does not fit the schema, and keep the rest.',
   });
 
   const selectionToActions: Record<
@@ -403,6 +418,7 @@ const ContextMenu = ({
               label: 'Ontologies shared with ancestors',
             }]
           : []),
+        fixGuidelines(CommandKind.GenerateClassGuidelines),
       ],
       [Method.EXPLAIN]: [
         {
@@ -470,6 +486,7 @@ const ContextMenu = ({
           commandKind: CommandKind.FixSubschemaCardinalities,
           label: 'Relationships cardinalities',
         },
+        fixGuidelines(CommandKind.GenerateSubschemaGuidelines),
       ],
       [Method.MERGE]: nodes.length > 1 ? [mergeClasses] : [],
       [Method.EXPLAIN]: [
@@ -532,6 +549,7 @@ const ContextMenu = ({
           commandKind: CommandKind.FixSubschemaOntology,
           label: 'Classes and relationships ontologies',
         },
+        fixGuidelines(CommandKind.GenerateSubschemaGuidelines),
       ],
       [Method.MERGE]: nodes.length > 1 ? [mergeClasses] : [],
       [Method.EXPLAIN]: [
@@ -574,6 +592,11 @@ const ContextMenu = ({
       ],
       [Method.FIX]: [
         {
+          action: Action.ATTRIBUTE,
+          commandKind: CommandKind.FixRelationshipAttributesDescription,
+          label: 'Attributes description',
+        },
+        {
           action: Action.NAME,
           commandKind: CommandKind.FixRelationshipAttributesName,
           label: 'Attributes name',
@@ -607,6 +630,7 @@ const ContextMenu = ({
           commandKind: CommandKind.FixRelationshipOntology,
           label: 'Relationship ontologies',
         },
+        fixGuidelines(CommandKind.GenerateRelationshipGuidelines),
       ],
       [Method.EXPLAIN]: [
         {
@@ -620,12 +644,23 @@ const ContextMenu = ({
         ...classComparisons,
         extractionGuidelines(CommandKind.GenerateSubschemaGuidelines),
       ],
+      [Method.FIX]: [fixGuidelines(CommandKind.GenerateSubschemaGuidelines)],
       [Method.MERGE]: nodes.length > 1 ? [mergeClasses] : [],
     },
     [Selection.NONE]: {
       [Method.ADD]: [
+        { action: Action.NAME, label: 'Schema name', commandKind: CommandKind.SuggestSchemaName },
         { action: Action.DESCRIPTION, label: 'Schema description', commandKind: CommandKind.AnnotateSchemaDescription },
         extractionGuidelines(CommandKind.GenerateSchemaGuidelines),
+      ],
+      [Method.FIX]: [
+        { action: Action.NAME, label: 'Schema name', commandKind: CommandKind.SuggestSchemaName },
+        {
+          action: Action.DESCRIPTION, label: 'Schema description', commandKind: CommandKind.AnnotateSchemaDescription,
+          // The model does not see the current one: it would comment on what was wrong
+          prompt: 'Rewrite the description of the schema, so that it matches its classes and relationships: its domain and the knowledge that it represents.',
+        },
+        fixGuidelines(CommandKind.GenerateSchemaGuidelines),
       ],
       [Method.MERGE]: graph.nodes.length > 1 ? [mergeClasses] : [],
     },
@@ -641,6 +676,28 @@ const ContextMenu = ({
     ]
   );
   const toRelationshipClassName = toRelationshipClassNameFactory(graph.nodes);
+
+  /** Whether an action can start, why not, and how to start it. */
+  const menuAction = (method: string, { commandKind, callback, prompt, hint }: ActionKind) => {
+    const operation = CommandKind[commandKind];
+    const { unavailable, ...about } = menuTarget(method === Method.FIX, commandKind, graph, nodes, relationships, diagramName);
+    const allowed = !!permissions[operation]?.allowed && !unavailable;
+    const denied = permissions[operation]?.allowed ? unavailable : permissions[operation]?.reason;
+    return {
+      allowed,
+      title: allowed ? '' : denied || 'You do not have permission to request intelligent operations.',
+      run: () => {
+        if (!allowed) return;
+        const request = prompt ?? computePrompt({
+          kind: commandKind,
+          nodes: about.nodes.map(({ caption }) => toClassName(caption)),
+          relationships: about.relationships.map(toRelationshipClassName),
+        } as any);
+        openGtpModal(callback ?? defaultCallback(commandKind, about), hint ? `${request}\n\n${hint}` : request, operation);
+        onClose();
+      },
+    };
+  };
 
   const menuRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
@@ -695,31 +752,16 @@ const ContextMenu = ({
             actions.length > 1 ? (
               <Dropdown item text={method}>
                 <DropdownMenu>
-                  {actions.map(({ action, commandKind, label, callback }) => {
-                    const isAllowed = permissions[CommandKind[commandKind]]?.allowed;
-                    const reason = permissions[CommandKind[commandKind]]?.reason;
-
+                  {actions.map((item) => {
+                    const { allowed, title, run } = menuAction(method, item);
+                    const text = item.label || `${selectionType} ${item.action}`;
                     return (
                       <DropdownItem
-                        text={label || `${selectionType} ${action}`}
-                        content={
-                          <span style={{ color: isAllowed ? 'inherit' : 'gray' }}>
-                            {label || `${selectionType} ${action}`}
-                          </span>
-                        }
-                        title={isAllowed ? '' : reason || 'You do not have permission to request intelligent operations.'}
-                        onClick={() => {
-                        if (isAllowed) {
-                            const startingPrompt = computePrompt({
-                              kind: commandKind,
-                              nodes: nodes.map(({ caption }) => toClassName(caption)),
-                              relationships: relationships.map(toRelationshipClassName),
-                            } as any);
-                            console.log("Opening GPT modal with operationName:", CommandKind[commandKind]);
-                            openGtpModal(callback ?? defaultCallback(commandKind), startingPrompt, CommandKind[commandKind]);
-                            onClose();
-                          }
-                        }}
+                        key={text}
+                        text={text}
+                        content={<span aria-disabled={!allowed} style={{ color: allowed ? 'inherit' : 'gray' }}>{text}</span>}
+                        title={title}
+                        onClick={run}
                       />
                     );
                   })}
@@ -728,30 +770,24 @@ const ContextMenu = ({
             ) : (
               <MenuItem
                 name={`${method} ${actions[0].action ? actions[0].label || '' : ''}`}
-                style={{
-                  color: permissions[CommandKind[actions[0].commandKind]]?.allowed ? 'inherit' : 'gray',
-                }}
-                title={
-                  permissions[CommandKind[actions[0].commandKind]]?.allowed
-                    ? ''
-                    : permissions[CommandKind[actions[0].commandKind]]?.reason || 'You do not have permission to request intelligent operations.'
-                }
-                onClick={() => {
-                  const permission = permissions[CommandKind[actions[0].commandKind]];
-                  if (permission?.allowed) {
-                    const startingPrompt = computePrompt({
-                      kind: actions[0].commandKind,
-                      nodes: nodes.map(({ caption }) => toClassName(caption)),
-                      relationships: relationships.map(toRelationshipClassName),
-                    } as any);
-                    console.log("Opening GPT modal with operationName:", CommandKind[actions[0].commandKind]);
-                    openGtpModal(actions[0].callback ?? defaultCallback(actions[0].commandKind), startingPrompt, CommandKind[actions[0].commandKind]);
-                    onClose();
-                  }
-                }}
+                style={{ color: menuAction(method, actions[0]).allowed ? 'inherit' : 'gray' }}
+                aria-disabled={!menuAction(method, actions[0]).allowed}
+                title={menuAction(method, actions[0]).title}
+                onClick={menuAction(method, actions[0]).run}
               />
             )
           )}
+        {watch?.active && target.kind === 'schema' && graph.nodes.length > 0 && (
+          <MenuItem
+            content="Prepare a plan"
+            disabled={![...inspectSchema(graph, target, ontologies).findings, ...(watch.monitor?.findings ?? [])].some(({ severity }) => severity !== 'Note')}
+            title="Go through the problems of the whole schema, one step at a time: you decide what to apply"
+            onClick={() => {
+              openSchemaPlan();
+              onClose();
+            }}
+          />
+        )}
         <MenuItem
           content="Detect inconsistencies"
           title={target.kind === 'schema' ? 'Check the entire schema' : 'Check only this ' + target.kind}
@@ -846,6 +882,9 @@ const mapDispatchToProps = (dispatch: Dispatch) => {
     },
     openSchemaCheck: (target: CheckTarget) => {
       dispatch(showSchemaCheck(target));
+    },
+    openSchemaPlan: () => {
+      dispatch(showSchemaPlan());
     },
     openGtpModal: (
       callback: Callback,

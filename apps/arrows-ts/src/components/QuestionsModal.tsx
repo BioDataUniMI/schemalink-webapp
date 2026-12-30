@@ -4,6 +4,7 @@ import { QuestionAnswer, checkQuestions } from '@neo4j-arrows/api';
 import { SpiresType, fromGraph, toYaml } from '@neo4j-arrows/linkml';
 import { CommandKind, Graph } from '@neo4j-arrows/model';
 import { operationDenied, recordOperation, useIntelligentOperation } from '../utils/intelligentOperations';
+import { AiProgress } from './AiProgress';
 
 const MAX_QUESTIONS = 20;
 const MAX_LENGTH = 500;
@@ -28,6 +29,7 @@ interface Props {
 export const QuestionsModal = ({ graph, diagramName, username, text, onTextChange, onClose }: Props) => {
   const [answers, setAnswers] = useState<QuestionAnswer[]>();
   const [loading, setLoading] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
   const openOperation = useIntelligentOperation();
   const questions = toQuestions(text);
@@ -51,7 +53,12 @@ export const QuestionsModal = ({ graph, diagramName, username, text, onTextChang
 
   const check = () => attempt('CheckQuestions', async () => {
     const schema = toYaml(fromGraph(diagramName, graph, SpiresType.LINKML));
-    setAnswers(await checkQuestions(questions, schema, import.meta.env.VITE_OPENAI_CHECK_QUESTIONS_ENDPOINT));
+    setChecking(true);
+    try {
+      setAnswers(await checkQuestions(questions, schema, import.meta.env.VITE_OPENAI_CHECK_QUESTIONS_ENDPOINT));
+    } finally {
+      setChecking(false);
+    }
     if (!await recordOperation(username as string, 'CheckQuestions')) setError('Questions checked, but usage could not be recorded.');
   });
 
@@ -78,6 +85,7 @@ export const QuestionsModal = ({ graph, diagramName, username, text, onTextChang
             }}
           />
         </Form>
+        {checking && <AiProgress kind="questions">Checking which questions the schema can answer…</AiProgress>}
         {(problem || error) && <p role="alert" style={{ color: '#b91c1c', marginTop: 12 }}>{problem || error}</p>}
         {answers && <>
           <div role="status" style={{ margin: '16px 0 8px' }}><strong>{covered} of {answers.length} covered</strong></div>

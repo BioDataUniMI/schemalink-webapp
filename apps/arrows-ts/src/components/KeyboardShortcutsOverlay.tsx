@@ -14,30 +14,30 @@ const SHORTCUTS = [
     items: [
       { keys: ['Scroll wheel'],      desc: 'Pan the canvas' },
       { keys: [cmd, 'Scroll'],       desc: 'Zoom in / out' },
-      { keys: ['Click + drag'],      desc: 'Move a node' },
+      { keys: ['Click + drag'],      desc: 'Move a class' },
     ],
   },
   {
     group: 'Selection',
     items: [
-      { keys: [cmd, 'A'],            desc: 'Select all nodes' },
-      { keys: ['Click'],             desc: 'Select a node or relationship' },
+      { keys: [cmd, 'A'],            desc: 'Select all classes and relationships' },
+      { keys: ['Click'],             desc: 'Select a class or relationship' },
       { keys: ['Esc'],               desc: 'Deselect everything' },
     ],
   },
   {
     group: 'Editing',
     items: [
-      { keys: ['Enter'],             desc: 'Start editing label' },
+      { keys: ['Enter'],             desc: 'Start editing name' },
       { keys: ['Esc'],               desc: 'Stop editing' },
       { keys: [cmd, 'D'],            desc: 'Duplicate selected' },
       { keys: ['⌫'],                desc: 'Delete selected' },
     ],
   },
   {
-    group: 'Move nodes',
+    group: 'Move classes',
     items: [
-      { keys: ['←', '→', '↑', '↓'], desc: 'Nudge selected nodes' },
+      { keys: ['←', '→', '↑', '↓'], desc: 'Nudge selected classes' },
       { keys: ['⇧', '+ arrow'],     desc: 'Nudge by larger step' },
     ],
   },

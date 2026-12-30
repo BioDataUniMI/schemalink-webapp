@@ -15,6 +15,7 @@ import { ImageInfo } from '@neo4j-arrows/graphics';
 import { CommandKind, Graph, Node, Ontology, Relationship, SchemaProperties } from '@neo4j-arrows/model';
 import { SCHEMA_NAME, SchemaEditCallback, SchemaPreview } from '../utils/schemaPreview';
 import { InvalidProposal, Proposal, proposeChanges } from '../utils/schemaProposal';
+import { AiProgress } from './AiProgress';
 import { SchemaPreviewModal } from './SchemaPreviewModal';
 
 export interface GptModalProps {
@@ -65,7 +66,7 @@ export const defaultCallbackFactory = (
       if (error instanceof InvalidProposal) window.alert('The response could not be applied. Your schema has been preserved.');
       throw error;
     }
-    const { after, diagramName: newName, changed, ...differences } = proposal;
+    const { after, diagramName: newName, renamed, changed, ...differences } = proposal;
     if (!changed) {
       window.alert('This operation did not change the schema. Try editing the diagram manually or running another intelligent operation.');
       return;
@@ -74,7 +75,7 @@ export const defaultCallbackFactory = (
       ...differences,
       before: graph,
       after,
-      diagramName: newName === diagramName ? undefined : { before: diagramName, after: newName },
+      diagramName: renamed,
       apply: (selected) => {
         const result = selected ? differences.merge(selected) : after;
         clearGraph();
@@ -158,8 +159,9 @@ export const GptModal = ({
       closeOnEscape={false}
     >
 <ModalContent>
-  <Form loading={state.loading}>
+  <Form>
     <TextArea
+      disabled={state.loading}
       style={{
         fontFamily: 'monospace',
         minHeight: 200,
@@ -173,6 +175,7 @@ export const GptModal = ({
       }
     />
   </Form>
+  {state.loading && <AiProgress kind={operationName || 'Generate'} />}
 </ModalContent>
 
       <ModalActions>

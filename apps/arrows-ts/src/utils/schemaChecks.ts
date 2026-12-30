@@ -1,5 +1,5 @@
 import { SchemaPart } from '@neo4j-arrows/api';
-import { CommandKind, Graph, Node, Ontology, Relationship, RelationshipType, RequiredType } from '@neo4j-arrows/model';
+import { Attribute, CommandKind, Graph, Node, Ontology, Relationship, RelationshipType, RequiredType } from '@neo4j-arrows/model';
 import { toAttributeName, toClassName } from '@neo4j-arrows/linkml';
 import {
   Fix,
@@ -7,6 +7,7 @@ import {
   keepIdentifier,
   makeSingleValue,
   ontologyId,
+  removeAttributes,
   removeClass,
   removeConstraints,
   removeOntologies,
@@ -25,7 +26,7 @@ export type Severity = 'Error' | 'Warning' | 'Note';
 /** The box of the inspector that a finding is about. */
 export type Field = 'name' | 'description' | 'attributes' | 'ontologies' | 'examples' | 'cardinality';
 export interface Finding {
-  // The kind of problem, if a model found it
+  // The kind of problem, if a model found it or a plan can solve it
   issue?: string;
   // Without it, the finding is about the whole entry
   field?: Field;
@@ -107,9 +108,50 @@ export function ancestorsWithSameOntologies(child: Node, graph: Graph): SharedOn
     .filter(({ ids }) => ids.length);
 }
 
+type RepeatedAttributes = { ancestor: Node; names: string[] };
+
+/** What an attribute states, besides its description: the type, how many values, and whether it is required, optional or an identifier. */
+const definition = (entity: Node, name: string) => {
+  const { range, requiredType, collectionType, dimensions, unique }: Attribute = entity.properties[name];
+  const constraints = (entity.constraints ?? []).flatMap((constraint) => {
+    if (!('on' in constraint) || constraint.on !== name) return [];
+    const { on, ...rest } = constraint;
+    return [JSON.stringify(Object.entries(rest).sort())];
+  });
+  return JSON.stringify([range || 'string', requiredType ?? RequiredType.OPTIONAL, collectionType ?? null, dimensions ?? null, !!unique, constraints.sort()]);
+};
+
+/** The attributes that a class would have anyway, because it inherits the same ones. A redefinition that changes something is not a repetition. */
+export function attributesRepeatedFromAncestors(child: Node, graph: Graph): RepeatedAttributes[] {
+  const names = Object.keys(child.properties ?? {}).filter((name) => toAttributeName(name));
+  if (!names.length) return [];
+  const ancestors = ancestorsOf(child, graph).map((ancestor) => ({ ancestor, above: ancestorsOf(ancestor, graph) }))
+    // In a cycle, each class would repeat the other
+    .filter(({ above }) => !above.includes(child));
+  const repeated = new Map<Node, string[]>();
+  for (const name of names) {
+    const holders = ancestors.flatMap(({ ancestor, above }) => {
+      const same = Object.keys(ancestor.properties ?? {}).find((other) => toAttributeName(other) === toAttributeName(name));
+      return same === undefined ? [] : [{ ancestor, above, same }];
+    });
+    // A nearer class can redefine the attribute of a farther one
+    const inherited = holders.filter(({ ancestor }) => !holders.some(({ above }) => above.includes(ancestor)));
+    if (!inherited.length || inherited.some(({ ancestor, same }) => definition(ancestor, same) !== definition(child, name))) continue;
+    const [{ ancestor }] = inherited;
+    repeated.set(ancestor, [...(repeated.get(ancestor) ?? []), name]);
+  }
+  return [...repeated].map(([ancestor, own]) => ({ ancestor, names: own }));
+}
+
+const listAncestors = (items: { ancestor: Node; values: string[] }[]) =>
+  (items.length > 1 ? 'classes ' : 'class ') +
+  items.map(({ ancestor, values }) => `"${ancestor.caption.trim() || '#' + ancestor.id}" (${values.join(', ')})`).join(', ');
+
 export const sharedOntologiesMessage = (shared: SharedOntologies[]) =>
-  'This class has the same ontology annotation as its ancestor ' + (shared.length > 1 ? 'classes ' : 'class ') +
-  shared.map(({ ancestor, ids }) => `"${ancestor.caption.trim() || '#' + ancestor.id}" (${ids.join(', ')})`).join(', ');
+  'This class has the same ontology annotation as its ancestor ' + listAncestors(shared.map(({ ancestor, ids }) => ({ ancestor, values: ids })));
+
+const repeatedAttributesMessage = (repeated: RepeatedAttributes[]) =>
+  'This class repeats attributes that it already inherits from its ancestor ' + listAncestors(repeated.map(({ ancestor, names }) => ({ ancestor, values: names })));
 
 function frequencies(values: string[]) {
   const counts = new Map<string, number>();
@@ -217,6 +259,15 @@ export function inspectSchema(graph: Graph, target: CheckTarget, ontologies: Ont
       operations: [{ kind: CommandKind.SpecializeClassOntology, label: 'Suggest a better one' }] });
   }
 
+  // With an ancestor, only the attributes inherited from that class are reported.
+  function checkRepeatedAttributes(n: Node, ancestorId?: string) {
+    const repeated = attributesRepeatedFromAncestors(n, graph).filter(({ ancestor }) => !ancestorId || ancestor.id === ancestorId);
+    if (!repeated.length) return;
+    const names = repeated.flatMap(item => item.names);
+    report(n, repeatedAttributesMessage(repeated) + '.', { field: 'attributes', severity: 'Warning', issue: 'repeated_attribute',
+      related: repeated.map(({ ancestor }) => ancestor.id), values: names, fixes: [removeAttributes(n, names)] });
+  }
+
   function checkExclusiveInheritance(r: Relationship) {
     if (isLoneExclusiveInheritance(r, graph.relationships)) {
       report(r, EXCLUSIVE_INHERITANCE_MESSAGE + '.', { fixes: [toPlainInheritance(r)] });
@@ -248,8 +299,13 @@ export function inspectSchema(graph: Graph, target: CheckTarget, ontologies: Ont
     checkProperties(n);
     checkOntologies(n);
     checkSharedOntologies(n);
+    checkRepeatedAttributes(n);
     if (target.kind === 'class') {
-      for (const other of graph.nodes) if (other.id !== n.id) checkSharedOntologies(other, n.id);
+      for (const other of graph.nodes) {
+        if (other.id === n.id) continue;
+        checkSharedOntologies(other, n.id);
+        checkRepeatedAttributes(other, n.id);
+      }
       for (const r of graph.relationships) if (r.fromId === n.id || r.toId === n.id) checkExclusiveInheritance(r);
     }
   }
@@ -267,7 +323,10 @@ export function inspectSchema(graph: Graph, target: CheckTarget, ontologies: Ont
       checkExclusiveInheritance(r);
       // The schema scope already checks every class
       const child = nodes.get(r.fromId);
-      if (target.kind === 'relationship' && child) checkSharedOntologies(child);
+      if (target.kind === 'relationship' && child) {
+        checkSharedOntologies(child);
+        checkRepeatedAttributes(child);
+      }
       continue;
     }
     if (!toClassName(r.type || '')) report(r, 'Give the relationship a descriptive name.', { field: 'name', forModel: true });

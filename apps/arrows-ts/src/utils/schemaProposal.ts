@@ -4,8 +4,8 @@ import { LinkML, LinkMLGraph, SpiresType, fromGraph, toAttributeName, toClassNam
 import { Attribute, CollectionType, CommandKind, Graph, Node, Ontology, Point, Relationship, RelationshipType } from '@neo4j-arrows/model';
 import { previewChanges } from './schemaPreview';
 
-// The LinkML export writes this sentence when a relationship has no description.
-const GENERATED_DESCRIPTION = /^A triple where the subject is a .+ and where the object is a .+\.$/;
+// The LinkML export writes this sentence when a relationship has no description. A model can add its own after it.
+const GENERATED_DESCRIPTION = /^A triple where the subject is a [^.]+ and where the object is a [^.]+\.+\s*/;
 
 // LinkML cannot express sets or unique attributes, so recover them from the canvas.
 const restoreAttributes = (
@@ -53,32 +53,20 @@ export interface ProposalRequest {
 export type Proposal = ReturnType<typeof previewChanges> & {
   after: Graph;
   diagramName: string;
+  // Set if the name of the schema changes
+  renamed?: { before: string; after: string };
   // False if the model returned the same schema
   changed: boolean;
+  // Ontologies that the model chose but that do not exist here: they are left out
+  unavailable?: string[];
 };
 
 /** The response of the model is not a schema that can replace the current one. */
 export class InvalidProposal extends Error {}
 
-/** Ask a model to change a copy of the schema. Nothing changes on the canvas. */
-export const proposeChanges = async (
-  text: string,
-  { kind, graph, diagramName, ontologies, separation, nodes: selectedNodes, relationships: selectedRelationships }: ProposalRequest,
-  options?: Parameters<typeof generate>[6]
-): Promise<Proposal> => {
+/** Read LinkML as a new version of this graph, keeping what LinkML cannot express. */
+export const converter = ({ graph, diagramName, ontologies, separation }: Pick<ProposalRequest, 'graph' | 'diagramName' | 'ontologies' | 'separation'>) => {
   const original = toYaml(fromGraph(diagramName, graph, SpiresType.LINKML));
-  const sent = kind !== 'Generate' && NEEDS_ANCESTORS.includes(kind)
-    ? toYaml(fromGraph(diagramName, withPlainInheritance(graph), SpiresType.LINKML))
-    : original;
-  const returnedSchema = await generate(
-    text,
-    import.meta.env.VITE_OPENAI_GENERATE_ENDPOINT,
-    kind === 'Generate' ? kind : CommandKind[kind],
-    selectedNodes.map((node) => ({ ...node, caption: toClassName(node.caption) })),
-    selectedRelationships.map(toRelationshipClassNameFactory(graph.nodes)),
-    sent,
-    options
-  );
   const parseGraph = (text: string) => {
     const schema = yaml.load(text) as LinkML;
     if (!schema?.classes || typeof schema.classes !== 'object' || Array.isArray(schema.classes)) {
@@ -166,9 +154,7 @@ export const proposeChanges = async (
           ...relationship,
           // Adding plain inheritance must not weaken an exclusive one.
           relationshipType: source?.relationshipType ?? relationship.relationshipType,
-          description: !source?.description && GENERATED_DESCRIPTION.test(relationship.description)
-            ? ''
-            : relationship.description,
+          description: source?.description ? relationship.description : relationship.description.replace(GENERATED_DESCRIPTION, ''),
           properties: restoreAttributes(relationship.properties, source?.properties),
         };
       });
@@ -197,18 +183,49 @@ export const proposeChanges = async (
       style: graph.style,
     };
   };
+  return {
+    original,
+    // The same graph after the conversion to LinkML and back
+    baseline: toCanvasGraph(baseline),
+    read: (text: string): { after: Graph; title?: string } => {
+      const { schema, graph: imported } = parseGraph(text);
+      if (baseline.nodes.length && !imported.nodes.length) {
+        throw new Error('Empty graph returned');
+      }
+      return { after: toCanvasGraph(imported), title: schema.title };
+    },
+  };
+};
+
+/** Ask a model to change a copy of the schema. Nothing changes on the canvas. */
+export const proposeChanges = async (text: string, request: ProposalRequest, options?: Parameters<typeof generate>[6]): Promise<Proposal> => {
+  const { kind, graph, diagramName, ontologies, nodes, relationships } = request;
+  const { original, baseline, read } = converter(request);
+  const sent = kind !== 'Generate' && NEEDS_ANCESTORS.includes(kind)
+    ? toYaml(fromGraph(diagramName, withPlainInheritance(graph), SpiresType.LINKML))
+    : original;
+  const returnedSchema = await generate(
+    text,
+    import.meta.env.VITE_OPENAI_GENERATE_ENDPOINT,
+    kind === 'Generate' ? kind : CommandKind[kind],
+    nodes.map((node) => ({ ...node, caption: toClassName(node.caption) })),
+    relationships.map(toRelationshipClassNameFactory(graph.nodes)),
+    sent,
+    options
+  );
   try {
-    const result = parseGraph(returnedSchema);
-    if (baseline.nodes.length && !result.graph.nodes.length) {
-      throw new Error('Empty graph returned');
-    }
-    const after = toCanvasGraph(result.graph);
-    const differences = previewChanges(graph, toCanvasGraph(baseline), after);
-    const newName = result.schema.title || diagramName;
+    const { after, title } = read(returnedSchema);
+    const differences = previewChanges(graph, baseline, after);
+    const newName = title ? String(title) : diagramName;
+    const available = new Set(ontologies.map(({ id }) => id.toLowerCase()));
+    const unavailable = [...new Set([...returnedSchema.matchAll(/sqlite:obo:([\w-]+)/g)].map(([, id]) => id.toLowerCase()))]
+      .filter((id) => !available.has(id) && !sent.toLowerCase().includes(`sqlite:obo:${id}`));
     return {
       ...differences,
       after,
+      ...(unavailable.length ? { unavailable } : {}),
       diagramName: newName,
+      ...(newName === diagramName ? {} : { renamed: { before: diagramName, after: newName } }),
       changed: differences.changes.length + differences.schemaChanges.length > 0 || newName !== diagramName,
     };
   } catch (error) {
