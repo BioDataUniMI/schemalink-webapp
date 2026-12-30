@@ -2781,21 +2781,38 @@ class Header extends PureComponent {
                                   });
                                 });
                               });
-                              const apiUrl = new URL('https://bio-viber.biodata.di.unimi.it/api/schemalink');
-                              apiUrl.searchParams.set('json', JSON.stringify(triples));
-                              apiUrl.searchParams.set('kg', selectedKG);
-                              apiUrl.searchParams.set('text', this.state.extractText || '');
+                              // POST: triples and text in the URL hit the gateway's ~8 KB limit (HTTP 414)
+                              const payload = {
+                                json: triples,
+                                kg: selectedKG,
+                                text: this.state.extractText || '',
+                              };
                               // Real PMID only when the text came from the PubMed search; otherwise
                               // omit it and let Bio-Viber generate its own placeholder ID.
-                              if (_pubmed?.pmid) apiUrl.searchParams.set('pmid', String(_pubmed.pmid));
+                              if (_pubmed?.pmid) payload.pmid = String(_pubmed.pmid);
 
                               this.setState({ bioViberSending: true, bioViberError: null });
+                              // Open the tab now, inside the click: a popup opened after an await can be blocked
+                              const bioViberTab = window.open('about:blank', '_blank');
                               try {
-                                const res = await fetch(apiUrl.toString());
-                                if (!res.ok) throw new Error(`Bio-Viber returned ${res.status}`);
-                                window.open('https://bio-viber.biodata.di.unimi.it/homePage', '_blank', 'noopener,noreferrer');
+                                const res = await fetch('https://bio-viber.biodata.di.unimi.it/api/schemalink', {
+                                  method: 'POST',
+                                  headers: { 'Content-Type': 'application/json' },
+                                  body: JSON.stringify(payload),
+                                });
+                                const data = await res.json().catch(() => ({}));
+                                if (!res.ok) throw new Error(data.error || `Bio-Viber returned ${res.status}`);
+                                // open_url carries a one-time token, so the tab gets exactly this delivery
+                                const openUrl = data.open_url || 'https://bio-viber.biodata.di.unimi.it/homePage';
+                                if (bioViberTab) {
+                                  bioViberTab.opener = null;
+                                  bioViberTab.location.href = openUrl;
+                                } else {
+                                  window.open(openUrl, '_blank', 'noopener,noreferrer');
+                                }
                                 this.setState({ bioViberSending: false });
                               } catch (e) {
+                                if (bioViberTab) bioViberTab.close();
                                 this.setState({ bioViberSending: false, bioViberError: e.message });
                               }
                             };
