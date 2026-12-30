@@ -190,6 +190,18 @@ export const hideHelpDialog = () => {
   };
 };
 
+export const showHowToCiteDialog = () => {
+  return {
+    type: 'SHOW_HOW_TO_CITE_DIALOG',
+  };
+};
+
+export const hideHowToCiteDialog = () => {
+  return {
+    type: 'HIDE_HOW_TO_CITE_DIALOG',
+  };
+};
+
 export const showAcknowledgementsDialog = () => {
   return {
     type: 'SHOW_ACKNOWLEDGEMENTS_DIALOG',

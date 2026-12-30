@@ -12,7 +12,7 @@ export interface Citation {
 
 export const CITATIONS: Citation[] = [
   {
-    use: 'If the intelligent editor is useful to you',
+    use: 'If SchemaLink and its intelligent editor are useful to you',
     title: 'SchemaLink: An Intelligent Web Editor for LinkML Schema Curation',
     authors: 'E. Cavalleri, P. Perlasca, J. H. Caufield, J. Reese, C. J. Mungall, M. Mesiti',
     venue: 'arXiv:2608.12529, 2026',

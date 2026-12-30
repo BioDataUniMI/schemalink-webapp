@@ -55,7 +55,8 @@ describe('Schema monitor', () => {
     const kinds = (id: string) => findings.filter(({ entity }) => entity.kind !== 'schema' && entity.id === id).flatMap(({ operations }) => operations?.map(({ kind }) => kind));
     expect(kinds('a')).toEqual([CommandKind.AnnotateClassDescription, CommandKind.AddAttributesToClass, CommandKind.AnnotateClassOntology]);
     expect(kinds('b')).toEqual([CommandKind.FixClassName]);
-    expect(kinds('r')).toEqual([CommandKind.FixInconsistencies]);
+    // To turn it around, no model is needed
+    expect(kinds('r')).toEqual([]);
     expect(findings.find(({ entity }) => entity.kind !== 'schema' && entity.id === 'b')?.message).toBe('The name is not clear. Too vague.');
     const status = schemaStatus(g, findings, pending);
     expect([status.get('class|a'), status.get('class|b'), status.get('relationship|r')]).toEqual(['improve', 'improve', 'wrong']);
@@ -139,6 +140,59 @@ describe('Schema monitor', () => {
       expect(example.fixes[0].apply(g).nodes[0].examples).toEqual(['Calvino']);
       const [repeated] = found(g, [problem('r', 'repeated_relationship', [], { kind: 'relationship' })]);
       expect(repeated.fixes[0].apply(g).relationships.map(({ id }) => id)).toEqual(['i', 'u']);
+    });
+
+    it('turns a relationship around without a model', () => {
+      const g = graph();
+      g.relationships[0] = { ...g.relationships[0], source_minimum_cardinality: 1, source_maximum_cardinality: 1, target_maximum_cardinality: 'N' };
+      const wrong = problem('r', 'wrong_direction', [], { kind: 'relationship', status: 'red' });
+      const [finding] = found(g, [wrong]);
+      expect(finding).toMatchObject({ severity: 'Error', forModel: false, operations: [], fixes: [{ label: 'Reverse relationship' }] });
+      const once = finding.fixes[0].apply(g);
+      expect(once.relationships[0]).toMatchObject({
+        id: 'r', type: 'writes', fromId: 'b', toId: 'a', target_minimum_cardinality: 1, target_maximum_cardinality: 1, source_maximum_cardinality: 'N',
+      });
+      expect(finding.fixes[0].apply(once)).toEqual(once);
+      // The right one is already there
+      g.relationships.push(link('w', 'b', 'a', { type: 'Writes' }));
+      const [double] = found(g, [wrong]);
+      expect(double.fixes.map(({ label }) => label)).toEqual(['Delete relationship']);
+    });
+
+    it('merges two equal classes without a model, keeping what only one of them has', () => {
+      const [id, optional] = [RequiredType.IDENTIFIER, RequiredType.OPTIONAL].map((requiredType) => ({ description: '', range: 'string', requiredType }));
+      const g: Graph = {
+        style: {}, nodes: [
+          node('a', 'Drug', { description: '', properties: { code: id }, examples: ['aspirin'] }),
+          node('b', 'Medicine', { description: 'A substance.', properties: { Code: optional, atc: id }, examples: ['aspirin', 'ibuprofen'], ontologies: [{ ...ontologies[0], id: 'chebi' }],
+            constraints: [{ type: 'disjoint', node: 'Drug' }] }),
+          node('p', 'Patient', { properties: { main: { ...optional, range: 'Medicine' } }, constraints: [{ type: 'disjoint', node: 'Medicine' }] }),
+          node('s', 'Syrup'),
+        ],
+        relationships: [link('1', 'p', 'a', { type: 'takes' }), link('2', 'p', 'b', { type: 'takes' }), link('3', 'p', 'b', { type: 'avoids' }), link('4', 's', 'b', inheritance)],
+      };
+      const [finding] = found(g, [problem('a', 'same_meaning', ['b'])]);
+      expect(finding).toMatchObject({ forModel: false, operations: [], fixes: [{ label: 'Merge into Drug' }, { label: 'Merge into Medicine' }] });
+      const merged = finding.fixes[0].apply(g);
+      expect(merged.nodes.map(({ caption }) => caption)).toEqual(['Drug', 'Patient', 'Syrup']);
+      expect(merged.nodes[0]).toMatchObject({ description: 'A substance.', properties: { code: id, atc: optional }, examples: ['aspirin', 'ibuprofen'], constraints: [] });
+      expect(merged.nodes[0].ontologies).toHaveLength(2);
+      expect(merged.nodes[1]).toMatchObject({ properties: { main: { range: 'Drug' } }, constraints: [{ type: 'disjoint', node: 'Drug' }] });
+      expect(merged.relationships.map(({ id: key, fromId, toId }) => [key, fromId, toId])).toEqual([['1', 'p', 'a'], ['3', 'p', 'a'], ['4', 's', 'a']]);
+      expect(finding.fixes[0].apply(merged)).toEqual(merged);
+      // A class is not the same as its ancestor: only a model can tell what to do
+      g.relationships.push(link('5', 'a', 'b', inheritance));
+      expect(found(g, [problem('a', 'same_meaning', ['b'])])[0]).toMatchObject({ fixes: [], forModel: true });
+    });
+
+    it('can also only remove what a model would correct', () => {
+      const g = graph();
+      const [implausible, parent] = found(g, [problem('r', 'implausible', [], { kind: 'relationship' }), problem('n', 'wrong_parent')]);
+      expect(implausible.fixes.map(({ label }) => label)).toEqual(['Delete relationship']);
+      expect(implausible.operations).not.toEqual([]);
+      expect(parent.fixes.map(({ label }) => label)).toEqual(['Not a kind of Book']);
+      expect(parent.operations).not.toEqual([]);
+      expect(parent.fixes[0].apply(g).relationships.map(({ id }) => id)).toEqual(['r', 'u']);
     });
 
     it('follows the entries when their ids change, and forgets those that changed or disappeared', () => {

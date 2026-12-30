@@ -6,7 +6,7 @@ import { operationDenied } from './intelligentOperations';
 import { CheckTarget, EntityTarget, Field, Finding, ancestorsOf, inherits, ontologyIds } from './schemaChecks';
 import { Concern, concernFindings, contentKey, describeProblem, meaningKey, toConcerns } from './schemaMeaning';
 import { fingerprint } from './fingerprint';
-import { Fix, addParent, ontologyId, removeExamples, removeOntologies, removeRelationship } from './schemaFixes';
+import { Fix, addParent, mergeClasses, ontologyId, removeExamples, removeOntologies, removeRelationship, reverseRelationship } from './schemaFixes';
 import { MonitorResults, SchemaMemory, Verdict } from './schemaMemory';
 
 /** good: nothing to improve; improve: could be better; wrong: must be corrected; checking: not known yet. */
@@ -125,6 +125,9 @@ const missingParts = (graph: Graph, schemaName?: string): Finding[] => {
   ];
 };
 
+// Problems whose correction leaves nothing to a model
+const CERTAIN = new Set(['wrong_direction', 'repeated_relationship', 'same_meaning']);
+
 /** The corrections that need no model. */
 const certainFixes = (graph: Graph, { issue, entity, related = [], values = [] }: Finding): Fix[] => {
   if (entity.kind === 'schema') return [];
@@ -134,10 +137,30 @@ const certainFixes = (graph: Graph, { issue, entity, related = [], values = [] }
     const parent = graph.nodes.find(({ id }) => id === related[0]);
     return parent && !ancestorsOf(parent, graph).includes(entry) ? [addParent(entry, parent)] : [];
   }
-  if (issue === 'repeated_relationship' && 'fromId' in entry) return [removeRelationship(entry, 'Delete relationship')];
+  if (issue === 'same_meaning' && 'caption' in entry) {
+    const other = graph.nodes.find(({ id }) => id === related[0]);
+    return other ? mergeClasses(graph, entry, other) : [];
+  }
+  if (issue === 'wrong_parent' && 'caption' in entry) {
+    const links = graph.relationships.filter((r) => inherits(r) && r.fromId === entry.id && (!related.length || related.includes(r.toId)));
+    const parent = links.length === 1 && graph.nodes.find(({ id }) => id === links[0].toId);
+    return parent ? [removeRelationship(links[0], `Not a kind of ${parent.caption}`)] : [];
+  }
+  if (issue === 'wrong_direction' && 'fromId' in entry) return [reverseRelationship(graph, entry)];
+  if ((issue === 'repeated_relationship' || issue === 'implausible') && 'fromId' in entry) return [removeRelationship(entry, 'Delete relationship')];
   if (issue === 'unrelated_ontology' && values.length) return [removeOntologies(entry, values)];
   if (issue === 'wrong_example' && values.length) return [removeExamples(entry, values)];
   return [];
+};
+
+/** Add the corrections that need no model, and leave out the operations that they make useless. */
+export const withCertainFixes = (graph: Graph) => (finding: Finding): Finding => {
+  const fixes = certainFixes(graph, finding);
+  if (!fixes.length) return finding;
+  if (CERTAIN.has(finding.issue ?? '')) return { ...finding, fixes, operations: [], forModel: false };
+  // The parent is already known
+  const operations = finding.operations?.filter(({ kind }) => finding.issue !== 'missing_parent' || kind !== CommandKind.AddParentClass);
+  return { ...finding, fixes, operations };
 };
 
 /** What the monitor reports, and the entries that the model has not checked yet. */
@@ -165,8 +188,8 @@ export const monitorFindings = (
     return [{ ...describeProblem(verdict), subject, entity, fixes: [], forModel: entity.kind !== 'schema', monitorKey: ignoreKey }];
   });
   const meanings = concernFindings(summary, concerns, (key) => ignored.has(key))
-    .map((finding) => ({ ...finding, fixes: certainFixes(graph, finding) }));
-  return { findings: [...findings, ...meanings, ...missingParts(graph, schemaName)], pending };
+    .map(withCertainFixes(graph));
+  return { findings: [...findings.map(withCertainFixes(graph)), ...meanings, ...missingParts(graph, schemaName)], pending };
 };
 
 /** The status of the texts about the schema, and of every class and relationship. Inheritance has one only if there is a problem. */

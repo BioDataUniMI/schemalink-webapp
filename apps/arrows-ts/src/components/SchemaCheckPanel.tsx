@@ -6,7 +6,7 @@ import { reviewSchema } from '@neo4j-arrows/api';
 import { CheckTarget, Finding, Severity, correctionPrompt, inspectSchema } from '../utils/schemaChecks';
 import { Concern, concernFindings, toConcerns } from '../utils/schemaMeaning';
 import { SchemaMemory } from '../utils/schemaMemory';
-import { summarizeSchema } from '../utils/schemaMonitor';
+import { summarizeSchema, withCertainFixes } from '../utils/schemaMonitor';
 import { Fix } from '../utils/schemaFixes';
 import { PastDecisions } from './PastDecisions';
 import { operationDenied, recordOperation, useSolveFinding } from '../utils/intelligentOperations';
@@ -66,7 +66,7 @@ export function SchemaCheckPanel({ report, graph, target, monitored, username, o
     return length ? [`${length} ${severity.toLowerCase()}${length === 1 ? '' : 's'}`] : [];
   };
   const summary = [...count('Error'), ...count('Warning'), ...count('Note')].join(' · ');
-  const concerns = useMemo(() => (review ? concernFindings(summarizeSchema(graph), review, (key) => ignored.has(key)) : []), [graph, review, ignored]);
+  const concerns = useMemo(() => (review ? concernFindings(summarizeSchema(graph), review, (key) => ignored.has(key)).map(withCertainFixes(graph)) : []), [graph, review, ignored]);
   const corrections = correctionPrompt({ findings: [...findings, ...concerns] });
 
   const targetKey = target.kind === 'schema' ? '' : target.id;

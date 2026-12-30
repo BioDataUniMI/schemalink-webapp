@@ -4,7 +4,7 @@ import { toClassName } from '@neo4j-arrows/linkml';
 import { ONTOLOGIES, SCHEMAS, attribute, frozen, hospital, inheritance, largeSchema, link, node, ontology, random } from '../testing/realisticSchemas';
 import { menuTarget } from './menuActions';
 import { Finding, inherits, inspectSchema } from './schemaChecks';
-import { entityKey, monitorFindings, schemaStatus, summarizeSchema } from './schemaMonitor';
+import { entityKey, monitorFindings, schemaStatus, summarizeSchema, withCertainFixes } from './schemaMonitor';
 import { planSteps, stepActions } from './schemaPlan';
 import { SCHEMA_NAME, allKeys, changeKey, diffGraphs, previewChanges, toggleChange } from './schemaPreview';
 import { InvalidProposal, converter, proposeChanges } from './schemaProposal';
@@ -293,5 +293,29 @@ describe('Answers of the model about a complex schema', () => {
     expect(facility.position.y).toBeLessThan(ward.position.y);
     expect(after.relationships.some((r) => inherits(r) && r.fromId === ward.id && r.toId === facility.id)).toBe(true);
     expect(facility.properties.floor.range).toBe('integer');
+  });
+});
+
+describe('Corrections that need no model', () => {
+  it.each(SCHEMAS)('keep %s sound, and are the only ones that the plan offers', (_, make) => {
+    const g = frozen(make());
+    const { classes, relationships } = summarizeSchema(g);
+    const about = (kind: 'class' | 'relationship', id: string, issue: string, related: string[] = []): Finding =>
+      ({ severity: 'Warning', issue, subject: id, message: 'Because.', entity: { kind, id }, related, fixes: [], forModel: true, monitorKey: id });
+    const findings = [
+      ...relationships.map(({ id }) => about('relationship', id, 'wrong_direction')),
+      ...classes.slice(1).map(({ id }, index) => about('class', id, 'same_meaning', [classes[index].id])),
+    ].map(withCertainFixes(g)).filter(({ fixes }) => fixes.length);
+    expect(findings.length).toBeGreaterThan(0);
+    findings.forEach((finding) => {
+      const actions = stepActions(g, { title: '', keys: [], findings: [finding] });
+      expect(actions.every((action) => 'fix' in action)).toBe(true);
+      finding.fixes.forEach(({ apply }) => {
+        const after = apply(g);
+        expectSound(after);
+        expect(errors(after)).toEqual([]);
+        expect(apply(after)).toEqual(after);
+      });
+    });
   });
 });

@@ -14,6 +14,7 @@ import DashboardContainer from '../containers/DashboardContainer';
 import SubscribeToPolicyContainer from '../containers/SubscribeToPolicyContainer';
 import InfoAccountContainer from '../containers/InfoAccountContainer';
 import HelpModal from '../components/HelpModal';
+import HowToCiteModal from '../components/HowToCiteModal';
 import AcknowledgementsModal from '../components/AcknowledgementsModal';
 import LocalStoragePickerContainer from '../containers/LocalStoragePickerContainer';
 import SaveAsContainer from '../containers/SaveAsContainer';
@@ -161,6 +162,7 @@ class App extends Component<AppProps, AppState> {
           onStartTour={() => this.startTour()}
           username={this.props.userData?.username}
         />
+        <HowToCiteModal />
         <AcknowledgementsModal />
         <HeaderContainer
           userData={this.props.userData}

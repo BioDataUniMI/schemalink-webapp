@@ -1,5 +1,5 @@
-import { Attribute, CardinalityMax, Graph, Node, Relationship, RelationshipType, RequiredType } from '@neo4j-arrows/model';
-import { toAttributeName } from '@neo4j-arrows/linkml';
+import { Attribute, CardinalityMax, Graph, Node, NodeConstraintEntry, Relationship, RelationshipType, RequiredType } from '@neo4j-arrows/model';
+import { toAttributeName, toClassName } from '@neo4j-arrows/linkml';
 
 /** A correction that needs no model. It returns the new graph and can be applied again without harm. */
 export interface Fix {
@@ -56,6 +56,99 @@ const isBelow = (graph: Graph, id: string, ancestor: string): boolean => {
   // The set grows while it is read
   for (const current of seen) parentsOf(graph, current).forEach((parent) => seen.add(parent));
   return id !== ancestor && seen.has(ancestor);
+};
+
+const nameKey = (text = '') => text.toLowerCase().replace(/[\W_]+/gu, ' ').trim();
+
+/** Turn a relationship around, with its cardinalities. If the opposite one is already there, this one is only too many. */
+export const reverseRelationship = (graph: Graph, relationship: Relationship): Fix => {
+  const { id, fromId, toId, type } = relationship;
+  if (fromId === toId || graph.relationships.some((r) => r.id !== id && !isInheritance(r) && r.fromId === toId && r.toId === fromId && nameKey(r.type) === nameKey(type))) {
+    return removeRelationship(relationship, 'Delete relationship');
+  }
+  return {
+    label: 'Reverse relationship',
+    // The ends come from the finding, so that a second time changes nothing
+    apply: update(relationship, (current: Relationship) => (current.fromId !== fromId || current.toId !== toId ? {} : {
+      fromId: toId, toId: fromId,
+      source_minimum_cardinality: current.target_minimum_cardinality, source_maximum_cardinality: current.target_maximum_cardinality,
+      target_minimum_cardinality: current.source_minimum_cardinality, target_maximum_cardinality: current.source_maximum_cardinality,
+    })),
+  };
+};
+
+/** Replace a class with another one that means the same, which gets what only the first has. */
+const mergeInto = (kept: Node, merged: Node): Fix => ({
+  label: `Merge into ${kept.caption}`,
+  apply: (graph) => {
+    const [target, source] = [kept, merged].map(({ id }) => graph.nodes.find((node) => node.id === id));
+    if (!target || !source) return graph;
+    const own = new Set(Object.keys(target.properties ?? {}).map(toAttributeName));
+    const isIdentifier = ({ requiredType }: Attribute) => requiredType === RequiredType.IDENTIFIER;
+    const identified = Object.values(target.properties ?? {}).some(isIdentifier);
+    const moved = Object.entries(source.properties ?? {}).filter(([name]) => !own.has(toAttributeName(name)))
+      .map(([name, attribute]) => [name, identified && isIdentifier(attribute) ? { ...attribute, requiredType: RequiredType.OPTIONAL } : attribute] as const);
+    const movedNames = new Set(moved.map(([name]) => name));
+    const ontologies = target.ontologies ?? [];
+    const ontologyIds = new Set(ontologies.map(ontologyId));
+    const result: Node = {
+      ...target,
+      description: target.description?.trim() ? target.description : source.description,
+      ieGuidelines: target.ieGuidelines?.trim() ? target.ieGuidelines : source.ieGuidelines,
+      pattern: target.pattern ?? source.pattern,
+      abstract: !!target.abstract && !!source.abstract,
+      properties: { ...target.properties, ...Object.fromEntries(moved) },
+      ontologies: [...ontologies, ...(source.ontologies ?? []).filter((item) => !ontologyIds.has(ontologyId(item)))],
+      examples: [...new Set([...(target.examples ?? []), ...(source.examples ?? [])])],
+      constraints: [...(target.constraints ?? []), ...(source.constraints ?? []).filter((c) => !('on' in c) || movedNames.has(c.on))],
+    };
+
+    // Other entries refer to a class by name
+    const isSource = (name?: string) => !!name && toClassName(name) === toClassName(source.caption);
+    const redirect = <T extends Entity>(entity: T): T => ({
+      ...entity,
+      properties: Object.fromEntries(Object.entries(entity.properties ?? {}).map(([name, attribute]) =>
+        [name, isSource(attribute.range) ? { ...attribute, range: toClassName(target.caption) } : attribute])),
+      ...(entity.constraints ? { constraints: (entity.constraints as NodeConstraintEntry[]).flatMap((c): NodeConstraintEntry[] => {
+        if (c.type === 'disjoint') {
+          const node = isSource(c.node) ? target.caption : c.node;
+          // A class is not disjoint from itself
+          return entity.id === target.id && toClassName(node) === toClassName(target.caption) ? [] : [{ ...c, node }];
+        }
+        if (!('target' in c)) return [c];
+        const [owner, ...rest] = c.target.split('.');
+        return [isSource(owner) && rest.length ? { ...c, target: [target.caption, ...rest].join('.') } : c];
+      }) } : {}),
+    });
+
+    const links = graph.relationships.map((link) => redirect({
+      ...link, fromId: link.fromId === source.id ? target.id : link.fromId, toId: link.toId === source.id ? target.id : link.toId,
+    }));
+    const isMoved = (index: number) => [graph.relationships[index].fromId, graph.relationships[index].toId].includes(source.id);
+    const linkKey = (link: Relationship) => [isInheritance(link), link.fromId, link.toId, isInheritance(link) ? '' : nameKey(link.type)].join('|');
+    const stated = new Set(links.filter((_, index) => !isMoved(index)).map(linkKey));
+    const relationships = links.filter((link, index) => {
+      if (!isMoved(index)) return true;
+      if (stated.has(linkKey(link)) || (isInheritance(link) && link.fromId === link.toId)) return false;
+      stated.add(linkKey(link));
+      return true;
+    });
+    const isExclusive = ({ relationshipType }: Relationship) => relationshipType === RelationshipType.EXCLUSIVE_INHERITANCE;
+    // It takes two subclasses to exclude each other
+    const isAlone = (link: Relationship) => link.fromId === target.id && isExclusive(link) && relationships.filter((r) => isExclusive(r) && r.toId === link.toId).length === 1;
+    return {
+      ...graph,
+      nodes: graph.nodes.filter(({ id }) => id !== source.id).map((node) => redirect(node.id === target.id ? result : node)),
+      relationships: relationships.map((link) => (isAlone(link) ? { ...link, relationshipType: RelationshipType.INHERITANCE } : link)),
+    };
+  },
+});
+
+/** The two ways to merge two classes, the shortest name first. A class and its ancestor do not mean the same. */
+export const mergeClasses = (graph: Graph, a: Node, b: Node): Fix[] => {
+  if (isBelow(graph, a.id, b.id) || isBelow(graph, b.id, a.id)) return [];
+  const [first, second] = b.caption.length < a.caption.length ? [b, a] : [a, b];
+  return [mergeInto(first, second), mergeInto(second, first)];
 };
 
 export const addParent = (child: Node, parent: Node): Fix => ({

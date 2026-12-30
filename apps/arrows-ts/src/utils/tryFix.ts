@@ -99,6 +99,15 @@ export const matchEntries = (before: Graph, after: Graph): Ids => {
   ]);
 };
 
+/** The same after a certain correction, which keeps the ids: a relationship with other ends is still the same one. */
+const keptEntries = (before: Graph, after: Graph): Ids => {
+  const kept = (kind: Kind, old: { id: string }[], now: { id: string }[]) => {
+    const ids = new Set(old.map(({ id }) => id));
+    return now.filter(({ id }) => ids.has(id)).map(({ id }): [string, string] => [keyOf(kind, id), keyOf(kind, id)]);
+  };
+  return new Map([...kept('class', before.nodes, after.nodes), ...kept('relationship', before.relationships, after.relationships)]);
+};
+
 /** What the model must check again: what changed, the classes whose parents changed, and the relationships of a renamed class. */
 const touchedEntries = (before: Graph, { after, changes }: Proposal, original: Ids): ReadonlySet<string> => {
   const parents = ({ nodes, relationships }: Graph, id: string, name: (id: string) => string | undefined) =>
@@ -141,7 +150,7 @@ const carryOver = (before: Graph, after: Graph, original: Ids, touched: Readonly
 // Problems that can only be solved by removing one of the entries that they are about
 const REMOVABLE = new Set(['same_meaning', 'repeated_relationship', 'only_a_value', 'single_instance', 'implausible', 'wrong_direction']);
 // Problems that are solved without a model
-export const DIRECT = new Set(['missing_parent', 'repeated_relationship', 'repeated_attribute', 'unrelated_ontology', 'wrong_example']);
+export const DIRECT = new Set(['missing_parent', 'wrong_direction', 'same_meaning', 'repeated_relationship', 'repeated_attribute', 'unrelated_ontology', 'wrong_example']);
 /** Whether a problem is about this attribute, so that its correction can remove it. */
 const isAbout = ({ issue, values, message }: Finding, attribute: string) =>
   issue === 'hidden_relationship' ? (values ?? []).some((value) => toAttributeName(value) === attribute)
@@ -265,8 +274,9 @@ const comesNext = (solved: Finding, found: Finding, message: string, changed: Se
 };
 
 /** Why a proposal must be discarded, if there is a reason, and the problems that come next. */
-export const judge = (before: Graph, after: Graph, finding: Finding, earlier: Finding[], later: Finding[]): { reasons: string[]; followUps: string[] } => {
-  const original = matchEntries(before, after);
+export const judge = (
+  before: Graph, after: Graph, finding: Finding, earlier: Finding[], later: Finding[], original = matchEntries(before, after)
+): { reasons: string[]; followUps: string[] } => {
   const idOf = (key: string) => original.get(key) ?? `new|${key}`;
   const lost = losses(before, after, original, finding);
   const known = new Set(earlier.filter(({ severity }) => severity !== 'Note').flatMap((item) => signatures(item, (key) => key)).map(({ key }) => key));
@@ -295,8 +305,8 @@ export const judge = (before: Graph, after: Graph, finding: Finding, earlier: Fi
 };
 
 /** The verdict on a correction of more problems: what one of them explains is not a loss. */
-export const judgeAll = (before: Graph, after: Graph, findings: Finding[], earlier: Finding[], later: Finding[]) => {
-  const verdicts = findings.map((finding) => judge(before, after, finding, earlier, later));
+export const judgeAll = (before: Graph, after: Graph, findings: Finding[], earlier: Finding[], later: Finding[], original?: Ids) => {
+  const verdicts = findings.map((finding) => judge(before, after, finding, earlier, later, original));
   const isLeft = (reason: string) => reason.startsWith(STILL_THERE);
   return {
     reasons: [...new Set(verdicts.flatMap(({ reasons }) => reasons))]
@@ -325,10 +335,10 @@ const withDiscarded = (prompt: string, discarded: string[]) => (discarded.length
 export const tryFix = async (graph: Graph, findings: Finding[], action: Action, { findings: earlier, known }: Checked, options: TryOptions): Promise<Outcome> => {
   const { diagramName, ontologies, separation, signal } = options;
   const check = async (proposal: Proposal) => {
-    const original = matchEntries(graph, proposal.after);
+    const original = ('fix' in action ? keptEntries : matchEntries)(graph, proposal.after);
     const start = carryOver(graph, proposal.after, original, touchedEntries(graph, proposal, original), known);
     const checked = await checkSchema(proposal.after, start, { ...options, diagramName: proposal.diagramName });
-    const { reasons: doubts, followUps } = judgeAll(graph, proposal.after, findings, earlier, checked.findings);
+    const { reasons: doubts, followUps } = judgeAll(graph, proposal.after, findings, earlier, checked.findings, original);
     return { proposal, checked, doubts, followUps };
   };
 

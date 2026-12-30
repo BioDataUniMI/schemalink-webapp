@@ -1067,6 +1067,14 @@ class Header extends PureComponent {
               role="option"
               aria-selected
               className="item"
+              onClick={this.props.onHowToCiteClick}
+            >
+              How to cite
+            </div>
+            <div
+              role="option"
+              aria-selected
+              className="item"
               onClick={this.props.onAcknowledgementsClick}
             >
               Acknowledgements

@@ -14,6 +14,7 @@ import {
   showEnumRegexDialog,
   showOntologiesDialog,
   showHelpDialog,
+  showHowToCiteDialog,
   showAcknowledgementsDialog,
   showImportDialog,
   showSaveAsDialog,
@@ -118,6 +119,9 @@ const mapDispatchToProps = (dispatch, ownProps) => {
     },
     onHelpClick: () => {
       dispatch(showHelpDialog());
+    },
+    onHowToCiteClick: () => {
+      dispatch(showHowToCiteDialog());
     },
     onAcknowledgementsClick: () => {
       dispatch(showAcknowledgementsDialog());

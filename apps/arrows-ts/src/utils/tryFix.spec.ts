@@ -3,7 +3,7 @@ import yaml from 'js-yaml';
 import { SpiresType, fromGraph, toYaml } from '@neo4j-arrows/linkml';
 import { CommandKind, Graph, Node, Point, Relationship, RelationshipType, RequiredType } from '@neo4j-arrows/model';
 import { Finding } from './schemaChecks';
-import { removeRelationship } from './schemaFixes';
+import { removeRelationship, reverseRelationship } from './schemaFixes';
 import { Action, Checked, checkSchema, judge, judgeAll, tryFix } from './tryFix';
 
 const attribute = { description: '', range: 'string', requiredType: RequiredType.OPTIONAL };
@@ -244,6 +244,20 @@ describe('Try and check', () => {
     expect(result.doubts).toEqual([]);
     expect(result.proposal?.after.relationships.map(({ type }) => type)).toEqual(['drives', 'owns']);
     expect(sent('generate')).toEqual([]);
+  });
+
+  it('does not take the problems that a reversed relationship already had for new ones', async () => {
+    const g = graph();
+    g.relationships[0].ontologies = [{ id: 'ro', name: 'RO', description: '', namespace: '', annotator: 'sqlite:obo:ro' }];
+    const missingTerm = (id: string): Finding => ({ severity: 'Warning', field: 'ontologies', subject: 'drives', message: 'Not there.', entity: { kind: 'relationship', id }, fixes: [] });
+    const wrong: Finding = { severity: 'Error', issue: 'wrong_direction', subject: 'drives', message: 'Reversed.', entity: { kind: 'relationship', id: 'n0' }, fixes: [], monitorKey: 'd' };
+    const fix = reverseRelationship(g, g.relationships[0]);
+    const result = await tryFix(g, [wrong], { label: fix.label, fix }, await checkSchema(g, { verdicts: new Map(), compared: new Set(), concerns: [] }, options()), options());
+    expect(result.doubts).toEqual([]);
+    expect(result.proposal?.after.relationships[0]).toMatchObject({ id: 'n0', fromId: 'n1', toId: 'n2' });
+    const ids = new Map([['relationship|n0', 'relationship|n0']]);
+    expect(judge(g, fix.apply(g), wrong, [missingTerm('n0')], [missingTerm('n0')], ids).reasons.join()).not.toContain('created');
+    expect(judge(g, fix.apply(g), wrong, [missingTerm('n0')], [{ ...missingTerm('n0'), message: 'Another.' }], ids).reasons.join()).toContain('Another.');
   });
 
   it('stops when the user asks for it', async () => {

@@ -13,7 +13,6 @@ import {
 import { Dispatch } from 'redux';
 import { ArrowsState } from '../reducers';
 import { resetTour } from './OnboardingTour';
-import { HowToCite } from './HowToCite';
 
 interface HelpModalProps {
   onCancel: () => void;
@@ -93,9 +92,6 @@ class HelpModal extends Component<HelpModalProps> {
           <Divider />
           <Header size="small">Keyboard shortcuts</Header>
           <Card.Group itemsPerRow={4}>{keyBindings}</Card.Group>
-
-          <Header size="small">How to cite</Header>
-          <HowToCite />
 
           <Header size="small">Feedback</Header>
           <p>

@@ -1,5 +1,9 @@
 import React, { useState } from 'react';
-import { Button } from 'semantic-ui-react';
+import { connect } from 'react-redux';
+import { Dispatch } from 'redux';
+import { Button, Modal } from 'semantic-ui-react';
+import { hideHowToCiteDialog } from '../actions/applicationDialogs';
+import { ArrowsState } from '../reducers';
 import { CITATIONS, Citation } from '../data/citations';
 import { downloadFile } from '../utils/downloadFile';
 
@@ -34,4 +38,24 @@ const CitationEntry = ({ use, title, authors, venue, url, file, bibtex }: Citati
   );
 };
 
-export const HowToCite = () => <>{CITATIONS.map((citation) => <CitationEntry key={citation.file} {...citation} />)}</>;
+interface HowToCiteModalProps {
+  onCancel: () => void;
+  showModal: boolean;
+}
+
+const HowToCiteModal = ({ onCancel, showModal }: HowToCiteModalProps) => (
+  <Modal size="small" open={showModal} onClose={onCancel}>
+    <Modal.Header>How to cite</Modal.Header>
+    <Modal.Content scrolling>
+      {CITATIONS.map((citation) => <CitationEntry key={citation.file} {...citation} />)}
+    </Modal.Content>
+    <Modal.Actions>
+      <Button onClick={onCancel} content="Done" />
+    </Modal.Actions>
+  </Modal>
+);
+
+export default connect(
+  (state: ArrowsState) => ({ showModal: state.applicationDialogs.showHowToCiteDialog }),
+  (dispatch: Dispatch) => ({ onCancel: () => { dispatch(hideHowToCiteDialog()); } })
+)(HowToCiteModal);

@@ -35,6 +35,7 @@ export type ApplicationDialogsState = {
   showSaveAsDialog: boolean;
   showImportDialog: boolean;
   showHelpDialog: boolean;
+  showHowToCiteDialog: boolean;
   showAcknowledgementsDialog: boolean;
   showEnumRegexDialog: boolean;
   showOntologiesDialog: boolean;
@@ -116,6 +117,8 @@ type ApplicationDialogsAction =
       | 'HIDE_IMPORT_DIALOG'
       | 'SHOW_HELP_DIALOG'
       | 'HIDE_HELP_DIALOG'
+      | 'SHOW_HOW_TO_CITE_DIALOG'
+      | 'HIDE_HOW_TO_CITE_DIALOG'
       | 'SHOW_ACKNOWLEDGEMENTS_DIALOG'
       | 'HIDE_ACKNOWLEDGEMENTS_DIALOG'
       | 'SHOW_ENUM_REGEX_DIALOG'
@@ -136,6 +139,7 @@ export default function applicationDialogs(
     showExportDialog: false,
     showSaveAsDialog: false,
     showImportDialog: false,
+    showHowToCiteDialog: false,
     showAcknowledgementsDialog: false,
     showEnumRegexDialog: false,
     showOntologiesDialog: false,
@@ -345,6 +349,18 @@ export default function applicationDialogs(
       return {
         ...state,
         showHelpDialog: false,
+      };
+
+    case 'SHOW_HOW_TO_CITE_DIALOG':
+      return {
+        ...state,
+        showHowToCiteDialog: true,
+      };
+
+    case 'HIDE_HOW_TO_CITE_DIALOG':
+      return {
+        ...state,
+        showHowToCiteDialog: false,
       };
 
     case 'SHOW_ACKNOWLEDGEMENTS_DIALOG':
