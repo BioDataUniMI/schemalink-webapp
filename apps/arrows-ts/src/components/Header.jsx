@@ -10,14 +10,15 @@ import { sanitizeInternalGraph } from '../utils/sanitizeGraph';
 import { fromGraph, SpiresType, toEngineSchema, toYaml } from '@neo4j-arrows/linkml';
 import yaml from 'js-yaml';
 import { suggestPubmedKeywords } from '@neo4j-arrows/api';
-import { buildPubmedQuery, summarizeSchema } from '../utils/pubmedKeywords';
+import { ARTICLE_SOURCES, searchArticles } from '../utils/articleSearch';
+import { summarizeSchema } from '../utils/pubmedKeywords';
 
 
 const storageNames = {
   LOCAL_STORAGE: 'Web Browser storage',
 };
 
-// Bio-Viber knowledge graph schemas: each KG lists which "Subject - predicate - Object"
+// KG-Viber knowledge graph schemas: each KG lists which "Subject - predicate - Object"
 // relation patterns it supports, grouped by class pair.
 const KG_SCHEMA_RELATIONS = {
   'miRNA-KG': {
@@ -204,7 +205,7 @@ const KG_RELATION_SETS = Object.fromEntries(
 // sqlite:obo:mondo annotator returns HP_0002099 first for "asthma"). Re-pick each grounded
 // mention's `id` as the first entry in `ids` whose prefix is in its class's id_prefixes,
 // falling back to the engine's `id` when none match. Applied once to the engine result so the
-// result view, relation triples, CSV/BioC exports, Bio-Viber payload and history all agree.
+// result view, relation triples, CSV/BioC exports, KG-Viber payload and history all agree.
 const idPrefixOf = id => String(id || '').split(/[_:]/)[0].toUpperCase();
 const pickPrefixedId = (mention, prefixes) => {
   if (!prefixes?.length || !mention || typeof mention !== 'object' || !Array.isArray(mention.ids)) return mention;
@@ -305,6 +306,7 @@ class Header extends PureComponent {
     extractSchema: '',
     extractText: '',
     extractTextSource: 'type',
+    articleSource: 'pubmed',   // 'pubmed' | 'crossref' | 'arxiv'
     extractLoading: false,
     extractResult: null,
     extractError: null,
@@ -316,8 +318,8 @@ class Header extends PureComponent {
     streamLog: [],        // [{id, icon, text}]
     streamLogWidth: 210,  // activity panel width in px (resizable)
     exportDropdownOpen: false,
-    selectedPubmedArticle: null,  // { pmid, title, abstract, authors, year, journal }
-    extractSelectedKG: null,      // 'miRNA-KG' | 'PKT-KG' | 'Hetionet' | 'PrimeKG' | 'OptimusKG' | 'SustainGraph' — Bio-Viber tab
+    selectedPubmedArticle: null,  // Article of any source: { id, pmid (PubMed only), title, abstract, authors, year, journal }
+    extractSelectedKG: null,      // 'miRNA-KG' | 'PKT-KG' | 'Hetionet' | 'PrimeKG' | 'OptimusKG' | 'SustainGraph' — KG-Viber tab
     bioViberSending: false,
     bioViberError: null,
     // Extract modal top-level tabs
@@ -502,7 +504,8 @@ class Header extends PureComponent {
       const pubmedKeywords = await suggestPubmedKeywords(
         summary,
         before.map(k => k.trim().slice(0, 200)).filter(Boolean),
-        import.meta.env.VITE_OPENAI_PUBMED_KEYWORDS_ENDPOINT
+        import.meta.env.VITE_OPENAI_PUBMED_KEYWORDS_ENDPOINT,
+        this.state.articleSource
       );
       update = { pubmedKeywords };
     } catch (e) {
@@ -522,54 +525,33 @@ class Header extends PureComponent {
     }));
   };
 
+  setArticleSource = (articleSource) => {
+    if (articleSource === this.state.articleSource) return;
+    this.articleRequest = null; // a late answer of the previous source is ignored
+    this.setState({ articleSource, pubmedResults: [], pubmedSearching: false, pubmedError: null, pubmedNotice: null });
+  };
+
   searchPubmed = async () => {
-    const { pubmedKeywords } = this.state;
-    const query = buildPubmedQuery(pubmedKeywords, 'AND');
-    if (!query || this.state.pubmedSearching) return;
+    const { pubmedKeywords, articleSource } = this.state;
+    if (pubmedKeywords.every(k => !k.trim()) || this.state.pubmedSearching) return;
+    const request = (this.articleRequest = {});
     this.setState({ pubmedSearching: true, pubmedError: null, pubmedNotice: null, pubmedResults: [] });
+    let update;
     try {
-      const findIds = async (term) => {
-        const searchUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi?db=pubmed&term=${encodeURIComponent(term)}&retmax=5&sort=relevance&retmode=json`;
-        const searchData = await fetch(searchUrl).then(r => r.json());
-        return searchData?.esearchresult?.idlist || [];
+      const { articles, partial } = await searchArticles(articleSource, pubmedKeywords);
+      update = {
+        pubmedResults: articles,
+        pubmedError: articles.length === 0 ? 'No results found.' : null,
+        pubmedNotice: partial && articles.length > 0
+          ? 'No article matches all the keywords. Showing articles that match at least one.'
+          : null,
       };
-      let ids = await findIds(query);
-      const anyQuery = buildPubmedQuery(pubmedKeywords, 'OR');
-      if (ids.length === 0 && anyQuery !== query) {
-        ids = await findIds(anyQuery);
-        if (ids.length > 0) {
-          this.setState({ pubmedNotice: 'No article matches all the keywords. Showing articles that match at least one.' });
-        }
-      }
-      if (ids.length === 0) {
-        this.setState({ pubmedSearching: false, pubmedResults: [], pubmedError: 'No results found.' });
-        return;
-      }
-      const fetchUrl = `https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=pubmed&id=${ids.join(',')}&rettype=abstract&retmode=xml`;
-      const xml = await fetch(fetchUrl).then(r => r.text());
-      const doc = new DOMParser().parseFromString(xml, 'text/xml');
-      const results = Array.from(doc.querySelectorAll('PubmedArticle')).map(article => {
-        const authorList = Array.from(article.querySelectorAll('Author')).slice(0, 3).map(a => {
-          const last = a.querySelector('LastName')?.textContent || '';
-          const init = a.querySelector('Initials')?.textContent || '';
-          return init ? `${last} ${init}` : last;
-        });
-        const authors = authorList.length > 0 ? authorList.join(', ') + (article.querySelectorAll('Author').length > 3 ? ' et al.' : '') : '';
-        const year = article.querySelector('PubDate Year')?.textContent || article.querySelector('PubDate MedlineDate')?.textContent?.slice(0, 4) || '';
-        const journal = article.querySelector('ISOAbbreviation')?.textContent || article.querySelector('Title')?.textContent || '';
-        return {
-          pmid: article.querySelector('PMID')?.textContent || '',
-          title: article.querySelector('ArticleTitle')?.textContent || '',
-          abstract: Array.from(article.querySelectorAll('AbstractText')).map(a => a.textContent).join(' '),
-          authors,
-          year,
-          journal,
-        };
-      }).filter(r => r.abstract);
-      this.setState({ pubmedResults: results, pubmedSearching: false });
     } catch (e) {
-      this.setState({ pubmedSearching: false, pubmedError: 'PubMed search failed: ' + e.message });
+      const { name } = ARTICLE_SOURCES.find(({ key }) => key === articleSource);
+      update = { pubmedError: `${name} search failed: ${e.message}` };
     }
+    if (this.articleRequest !== request) return;
+    this.setState({ pubmedSearching: false, ...update });
   };
 
   runExtraction = async () => {
@@ -1547,7 +1529,8 @@ class Header extends PureComponent {
 
                 {/* ── Extract tab ──────────────────────────────────────── */}
                 {this.state.extractMainTab === 'extract' && this.state.extractView === 'input' && (() => {
-                  const { extractSchemaSource, extractTextSource, pubmedKeywords, pubmedSuggesting, pubmedSuggestError, pubmedResults, pubmedSearching, pubmedError, pubmedNotice } = this.state;
+                  const { extractSchemaSource, extractTextSource, pubmedKeywords, pubmedSuggesting, pubmedSuggestError, pubmedResults, pubmedSearching, pubmedError, pubmedNotice, articleSource } = this.state;
+                  const source = ARTICLE_SOURCES.find(({ key }) => key === articleSource);
                   const hasKeywords = pubmedKeywords.some(k => k.trim());
                   const graph = this.props.graph;
                   const nodeLabels = (graph?.nodes || []).map(n => n.caption || n.labels?.[0] || '').filter(Boolean);
@@ -1622,7 +1605,7 @@ class Header extends PureComponent {
                             </span>
                             <span style={sourcePill(extractTextSource === 'pubmed')}
                               onClick={this.openPubmedSearch}>
-                              <Icon name="search" />Search PubMed
+                              <Icon name="search" />Search articles
                             </span>
                           </div>
 
@@ -1635,6 +1618,17 @@ class Header extends PureComponent {
                             />
                           ) : (
                             <div>
+                              <div role="group" aria-label="Where to search" style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+                                <span style={{ fontSize: '12px', color: '#64748b' }}>Search in</span>
+                                {ARTICLE_SOURCES.map(({ key, name, about }) => (
+                                  <Button
+                                    key={key} type="button" size="mini" basic={key !== articleSource} primary={key === articleSource}
+                                    aria-pressed={key === articleSource} title={about} content={name}
+                                    style={{ margin: 0 }}
+                                    onClick={() => this.setArticleSource(key)}
+                                  />
+                                ))}
+                              </div>
                               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '6px' }}>
                                 <span style={{ fontSize: '12px', color: '#64748b' }} role="status">
                                   {pubmedSuggesting
@@ -1685,7 +1679,7 @@ class Header extends PureComponent {
                               {pubmedResults.length > 0 && (
                                 <div style={{ border: '1px solid #e2e8f0', borderRadius: '6px', maxHeight: '200px', overflowY: 'auto' }}>
                                   {pubmedResults.map((r) => (
-                                    <div key={r.pmid}
+                                    <div key={r.id}
                                       style={{ padding: '9px 12px', borderBottom: '1px solid #f1f5f9', cursor: 'pointer', transition: 'background 0.1s' }}
                                       onMouseEnter={(e) => e.currentTarget.style.background = '#f0f9ff'}
                                       onMouseLeave={(e) => e.currentTarget.style.background = ''}
@@ -1698,7 +1692,7 @@ class Header extends PureComponent {
                                         {r.authors && <span style={{ fontSize: '10px', color: '#475569' }}>{r.authors}</span>}
                                         {r.year && <span style={{ fontSize: '10px', fontWeight: 600, color: '#64748b', background: '#f1f5f9', borderRadius: '4px', padding: '1px 5px' }}>{r.year}</span>}
                                         {r.journal && <span style={{ fontSize: '10px', color: '#6366f1', fontStyle: 'italic' }}>{r.journal}</span>}
-                                        <span style={{ fontSize: '10px', color: '#94a3b8', marginLeft: 'auto' }}>PMID {r.pmid}</span>
+                                        <span style={{ fontSize: '10px', color: '#94a3b8', marginLeft: 'auto' }}>{source.idName} {r.id}</span>
                                       </div>
                                       <div style={{ fontSize: '11px', color: '#64748b', lineHeight: 1.4, maxHeight: '32px', overflow: 'hidden' }}>
                                         {r.abstract.slice(0, 150)}…
@@ -1910,18 +1904,18 @@ class Header extends PureComponent {
                   // Only replaces the FIRST underscore so numeric parts remain intact.
                   const _toCurie = id => (id || '').replace(/^([A-Za-z]+)_/, '$1:');
 
-                  // PubMed article selected by the user (null if text was typed manually)
+                  // Article selected by the user (null if text was typed manually)
                   const _pubmed = this.state.selectedPubmedArticle;
-                  const _docId   = _pubmed ? String(_pubmed.pmid) : 'schemalink_extraction';
+                  const _docId   = _pubmed ? _pubmed.id : 'schemalink_extraction';
                   const _title   = _pubmed ? (_pubmed.title   || '') : '';
                   const _abstract = this.state.extractText || '';
-                  const _fname   = _pubmed ? _pubmed.pmid : 'schemalink_extraction';
+                  const _fname   = _pubmed ? _pubmed.id.replace(/[^\w.-]+/g, '_') : 'schemalink_extraction';
 
                   const downloadBiocJSON = () => {
                     let annId = 1, relId = 1;
                     const passages = [];
 
-                    // Title passage (only when from PubMed)
+                    // Title passage (only when from an article search)
                     if (_title) {
                       const titleInfons = { type: 'title' };
                       if (_pubmed.journal) titleInfons.journal = _pubmed.journal;
@@ -1963,7 +1957,7 @@ class Header extends PureComponent {
                         infons: {},
                         passages,
                         relations,
-                        pmid: _pubmed ? _pubmed.pmid : null,
+                        pmid: _pubmed?.pmid || null,
                         pmcid: null,
                         meta: {},
                         date: '',
@@ -2742,7 +2736,7 @@ class Header extends PureComponent {
                             // miRNA-KG names mature miRNAs like "hsa-miR-21-5p" and stores RNAcentral IDs.
                             // A grounded miRNA goes as {label, id} with its RNAcentral ID (never a
                             // miRBase MIMAT ID); otherwise as a plain label with the "hsa-" prefix added.
-                            // Never add a strand: "miR-21" stays strandless for Bio-Viber's fallback.
+                            // Never add a strand: "miR-21" stays strandless for KG-Viber's fallback.
                             const isMirna = s => /^(?:[a-z]{3}-)?(?:miR|let)-/i.test(s || '');
                             const withHsaPrefix = s => (/^(?:miR|let)-/i.test(s) ? `hsa-${s}` : s);
                             const rnacentralId = v => {
@@ -2763,7 +2757,7 @@ class Header extends PureComponent {
                                 const id = rnacentralId(v);
                                 return id ? { label, id } : withHsaPrefix(label);
                               }
-                              // Grounded: send the id together with the words used in the text, so KG-viber
+                              // Grounded: send the id together with the words used in the text, so KG-Viber
                               // can highlight them. Ungrounded mentions (e.g. SustainGraph) go as their label.
                               if (v.id) return label ? { label, id: v.id } : v.id;
                               return label || JSON.stringify(v);
@@ -2790,7 +2784,7 @@ class Header extends PureComponent {
                                 text: this.state.extractText || '',
                               };
                               // Real PMID only when the text came from the PubMed search; otherwise
-                              // omit it and let Bio-Viber generate its own placeholder ID.
+                              // omit it and let KG-Viber generate its own placeholder ID.
                               if (_pubmed?.pmid) payload.pmid = String(_pubmed.pmid);
 
                               this.setState({ bioViberSending: true, bioViberError: null });
@@ -2803,7 +2797,7 @@ class Header extends PureComponent {
                                   body: JSON.stringify(payload),
                                 });
                                 const data = await res.json().catch(() => ({}));
-                                if (!res.ok) throw new Error(data.error || `KG-viber returned ${res.status}`);
+                                if (!res.ok) throw new Error(data.error || `KG-Viber returned ${res.status}`);
                                 // open_url carries a one-time token, so the tab gets exactly this delivery
                                 const openUrl = data.open_url || 'https://bio-viber.biodata.di.unimi.it/homePage';
                                 if (bioViberTab) {
@@ -2879,7 +2873,7 @@ class Header extends PureComponent {
                               );
                             })}
 
-                                {/* ── KG-viber: KG compliance + send ── */}
+                                {/* ── KG-Viber: KG compliance + send ── */}
                                 {hasCompliantRelations && (
                                 <div style={{ marginTop: '8px', paddingTop: '16px', borderTop: '1px solid #e2e8f0' }}>
                                   <div style={{ fontSize: '14px', fontWeight: 600, color: '#0f172a', marginBottom: '4px' }}>
@@ -2940,7 +2934,7 @@ class Header extends PureComponent {
                                       disabled={!selectedKGUsable}
                                       loading={this.state.bioViberSending}
                                       onClick={sendToBioViber}
-                                      content="Send to KG-viber"
+                                      content="Send to KG-Viber"
                                     />
                                   </div>
                                   {this.state.bioViberError && (

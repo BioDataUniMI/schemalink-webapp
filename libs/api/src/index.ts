@@ -23,12 +23,13 @@ export interface SchemaSummary {
 export const suggestPubmedKeywords = async (
   summary: SchemaSummary,
   exclude: string[],
-  url: string
+  url: string,
+  source: 'pubmed' | 'crossref' | 'arxiv' = 'pubmed'
 ): Promise<string[]> => {
   const response = await fetch(providerUrl(url), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...summary, exclude }),
+    body: JSON.stringify({ ...summary, exclude, source }),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || !Array.isArray(data.keywords)) {
