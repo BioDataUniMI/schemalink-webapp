@@ -375,7 +375,7 @@ class InfoAccountModal extends Component<InfoAccountModalProps, InfoAccountModal
                         ? 'Unlimited'
                         : `${Math.max(subscriptionData.maxAccess - subscriptionData.operationsDone, 0)} / ${subscriptionData.maxAccess}`}
                       <br/><br/>
-                      <strong>API Calls Left:</strong>{' '}
+                      <strong title="Extracting information from a text uses one credit for each class or relationship of the schema.">Extraction Credits Left:</strong>{' '}
                       {subscriptionData.maxExtractions === null || subscriptionData.maxExtractions === undefined
                         ? 'Unlimited'
                         : `${Math.max(subscriptionData.maxExtractions - (subscriptionData.extractionsDone ?? 0), 0)} / ${subscriptionData.maxExtractions}`}

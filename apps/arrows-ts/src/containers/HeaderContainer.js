@@ -25,6 +25,12 @@ import {
   openRecentFile,
   pickDiagram,
 } from '../actions/storage';
+import {
+  deleteAccountSchemas,
+  newAccountSchema,
+  openAccountSchema,
+  saver,
+} from '../actions/accountStorage';
 import { ActionCreators as UndoActionCreators } from 'redux-undo';
 import { nodeSeparation } from '../actions/import';
 import { importNodesAndRelationships, setSchemaProperties } from '../actions/graph';
@@ -58,9 +64,16 @@ const mapDispatchToProps = (dispatch, ownProps) => {
     pickFileToOpen: (mode) => {
       dispatch(pickDiagram(mode));
     },
-    openRecentFile: (entry) => {
-      dispatch(openRecentFile(entry));
-    },
+    openRecentFile: (entry) =>
+      dispatch(
+        entry.mode === 'ACCOUNT'
+          ? openAccountSchema(entry.fileId)
+          : openRecentFile(entry)
+      ),
+    onNewAccountSchema: () => dispatch(newAccountSchema()),
+    onOpenAccountSchema: (id) => dispatch(openAccountSchema(id)),
+    onDeleteAccountSchemas: (ids) => dispatch(deleteAccountSchemas(ids)),
+    onBeforeLogout: () => saver.flush(),
     setDiagramName: (diagramName) => {
       dispatch(renameDiagram(diagramName));
     },

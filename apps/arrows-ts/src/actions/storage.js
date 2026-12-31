@@ -8,7 +8,10 @@ export function newLocalStorageDiagram() {
     const { nodes, relationships } = getPresentGraph(state);
     dispatch({
       type: 'NEW_LOCAL_STORAGE_DIAGRAM',
-      fileId: nodes.length + relationships.length ? undefined : state.storage.fileId,
+      fileId:
+        nodes.length + relationships.length || state.storage.mode !== 'LOCAL_STORAGE'
+          ? undefined
+          : state.storage.fileId,
     });
     dispatch(UndoActionCreators.clearHistory());
   };
@@ -20,17 +23,10 @@ export function newLocalStorageDiagram() {
  */
 export const clearGraph = () => ({ type: 'CLEAR_GRAPH' });
 
-export const saveAsNewDiagram = (newDiagramName) => (dispatch, getState) => {
-  const state = getState();
-  switch (state.storage.mode) {
-    case 'LOCAL_STORAGE':
-      dispatch({
-        type: 'SAVE_AS_LOCAL_STORAGE_DIAGRAM',
-        diagramName: newDiagramName,
-      });
-      break;
-  }
-};
+export const saveAsNewDiagram = (diagramName) => ({
+  type: 'SAVE_AS_LOCAL_STORAGE_DIAGRAM',
+  diagramName,
+});
 
 export function openRecentFile(entry) {
   switch (entry.mode) {

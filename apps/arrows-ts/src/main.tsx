@@ -9,6 +9,7 @@ import reducer from './reducers';
 import registerServiceWorker from './registerServiceWorker';
 import 'semantic-ui-css/semantic.min.css';
 import { viewportMiddleware } from './middlewares/viewportMiddleware';
+import { accountStorageMiddleware } from './middlewares/accountStorageMiddleware';
 import { storageMiddleware } from './middlewares/storageMiddleware';
 import { windowLocationHashMiddleware } from './middlewares/windowLocationHashMiddleware';
 import { windowResized } from './actions/applicationLayout';
@@ -27,6 +28,7 @@ const middleware = [
   thunkMiddleware,
   recentStorageMiddleware,
   storageMiddleware,
+  accountStorageMiddleware,
   windowLocationHashMiddleware,
   viewportMiddleware,
   imageCacheMiddleware,
@@ -40,7 +42,10 @@ const store = createStore(
   composeEnhancers(applyMiddleware(...middleware))
 );
 store.dispatch(windowResized(window.innerWidth, window.innerHeight));
-store.dispatch(initRecentStorage(store.getState()));
+// A schema of the account is still on its way, without its name
+if (store.getState().storage.mode !== 'ACCOUNT') {
+  store.dispatch(initRecentStorage(store.getState()));
+}
 
 const root = ReactDOM.createRoot(
   document.getElementById('root') as HTMLElement

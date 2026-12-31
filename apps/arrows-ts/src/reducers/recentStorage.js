@@ -21,6 +21,11 @@ export default function recentStorage(
     );
   }
 
+  // The next user of this browser must not see what the account contains
+  if (['LOGOUT_SUCCESS', 'DELETE_ACCOUNT_SUCCESS'].includes(action.type)) {
+    return state.filter((entry) => entry.mode !== 'ACCOUNT');
+  }
+
   return state;
 }
 

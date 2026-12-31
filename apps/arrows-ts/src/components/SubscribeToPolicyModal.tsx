@@ -142,8 +142,8 @@ class SubscribeToPolicyModal extends Component<SubscribeToPolicyModalProps, Subs
                     <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
                       <i className="cogs icon" style={{ color: '#21ba45' }}></i> 10 intelligent requests
                     </p>
-                    <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
-                      <i className="bolt icon" style={{ color: '#21ba45' }}></i> 25 API calls
+                    <p style={{ fontWeight: 'bold', fontSize: '1.0em' }} title="Extracting information from a text uses one credit for each class or relationship of the schema.">
+                      <i className="bolt icon" style={{ color: '#21ba45' }}></i> 25 extraction credits
                     </p>
                   </div>
                   <div style={{ background: '#f0fff4', padding: '0.8em 1em', borderRadius: '8px', boxShadow: 'inset 0 0 5px rgba(0,0,0,0.05)', lineHeight: '1.6'}}>
@@ -168,8 +168,8 @@ class SubscribeToPolicyModal extends Component<SubscribeToPolicyModalProps, Subs
                   <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
                     <i className="cogs icon" style={{ color: '#21ba45' }}></i> 50 intelligent requests
                   </p>
-                  <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
-                    <i className="bolt icon" style={{ color: '#21ba45' }}></i> 100 API calls
+                  <p style={{ fontWeight: 'bold', fontSize: '1.0em' }} title="Extracting information from a text uses one credit for each class or relationship of the schema.">
+                    <i className="bolt icon" style={{ color: '#21ba45' }}></i> 100 extraction credits
                   </p>
                 </div>
                 <div style={{ background: '#f0fff4', padding: '0.8em 1em', borderRadius: '8px', boxShadow: 'inset 0 0 5px rgba(0,0,0,0.05)', lineHeight: '1.6'}}>
@@ -225,11 +225,17 @@ class SubscribeToPolicyModal extends Component<SubscribeToPolicyModalProps, Subs
                     >
                       <i className="ordered list icon" style={{ color: '#21ba45' }}></i> Guided plans of corrections
                     </p>
+                    <p
+                      style={{ fontWeight: 'bold', fontSize: '1.0em' }}
+                      title="Keeps your schemas in your account instead of the browser, so that you find them on any computer. If your plan ends, you can still open and delete them."
+                    >
+                      <i className="cloud icon" style={{ color: '#21ba45' }}></i> 10 schemas saved in your account
+                    </p>
                   <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
                     <i className="cogs icon" style={{ color: '#21ba45' }}></i> 100 intelligent requests
                   </p>
-                  <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
-                    <i className="bolt icon" style={{ color: '#21ba45' }}></i> 250 API calls
+                  <p style={{ fontWeight: 'bold', fontSize: '1.0em' }} title="Extracting information from a text uses one credit for each class or relationship of the schema.">
+                    <i className="bolt icon" style={{ color: '#21ba45' }}></i> 250 extraction credits
                   </p>
                 </div>
                   <div style={{ background: '#f0fff4', padding: '0.8em 1em', borderRadius: '8px', boxShadow: 'inset 0 0 5px rgba(0,0,0,0.05)', lineHeight: '1.6'}}>
@@ -284,11 +290,17 @@ class SubscribeToPolicyModal extends Component<SubscribeToPolicyModalProps, Subs
                     >
                       <i className="ordered list icon" style={{ color: '#21ba45' }}></i> Guided plans of corrections
                     </p>
+                    <p
+                      style={{ fontWeight: 'bold', fontSize: '1.0em' }}
+                      title="Keeps your schemas in your account instead of the browser, so that you find them on any computer. If your plan ends, you can still open and delete them."
+                    >
+                      <i className="cloud icon" style={{ color: '#21ba45' }}></i> 10 schemas saved in your account
+                    </p>
                   <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
                     <i className="cogs icon" style={{ color: '#21ba45' }}></i> Unlimited intelligent requests
                   </p>
-                  <p style={{ fontWeight: 'bold', fontSize: '1.0em' }}>
-                    <i className="bolt icon" style={{ color: '#21ba45' }}></i> Unlimited API calls
+                  <p style={{ fontWeight: 'bold', fontSize: '1.0em' }} title="Extracting information from a text uses one credit for each class or relationship of the schema.">
+                    <i className="bolt icon" style={{ color: '#21ba45' }}></i> Unlimited extraction credits
                   </p>
                 </div>
                   <div style={{ background: '#f0fff4', padding: '0.8em 1em', borderRadius: '8px', boxShadow: 'inset 0 0 5px rgba(0,0,0,0.05)', lineHeight: '1.6'}}>

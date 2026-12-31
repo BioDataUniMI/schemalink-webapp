@@ -3,6 +3,8 @@ import { Icon, Menu, Button, ButtonGroup, Dropdown, Modal, Checkbox, Radio } fro
 import { DiagramNameEditor } from './DiagramNameEditor';
 import arrows_logo from '../images/arrows_logo.svg';
 import { defaultCallbackFactory } from './GptModal';
+import AccountSchemasModal from './AccountSchemasModal';
+import { showError } from '../utils/toast';
 import { groupByName } from '../utils/recentSchemas';
 import { ServerLoad } from './ServerLoad';
 import { AiProgress } from './AiProgress';
@@ -16,6 +18,7 @@ import { summarizeSchema } from '../utils/pubmedKeywords';
 
 const storageNames = {
   LOCAL_STORAGE: 'Web Browser storage',
+  ACCOUNT: 'your account',
 };
 
 // KG-Viber knowledge graph schemas: each KG lists which "Subject - predicate - Object"
@@ -251,6 +254,9 @@ const applyIdPrefixes = (result, schemaYaml) => {
 
 const storageStatusMessage = (props) => {
   const storageName = storageNames[props.storage.mode];
+  if (props.storage.mode === 'ACCOUNT' && props.storage.status === 'FAILED') {
+    return <span>Not saved in your account</span>;
+  }
   if (storageName) {
     const statusMessages = {
       READY: `Saved to ${storageName}`,
@@ -275,6 +281,9 @@ const storageIcon = (storageMode) => {
     case 'LOCAL_STORAGE':
       return 'window maximize outline';
 
+    case 'ACCOUNT':
+      return 'cloud';
+
     default:
       return 'square outline';
   }
@@ -295,6 +304,9 @@ class Header extends PureComponent {
     open: false,
     loginPromptOpen: false,
     canGenerate: false,
+    accountOpen: false,       // the schemas saved in the account
+    accountCreating: false,
+    accountPlan: null,        // { allowed, reason } to save schemas in the account
     reason: '',
     userPolicy: null,
     extractOpen: false,
@@ -347,15 +359,56 @@ class Header extends PureComponent {
     }
   }
 
+  checkAccountPlan = async (username) => {
+    try {
+      const response = await fetch(import.meta.env.VITE_CAN_PERFORM_OPERATION_ENDPOINT, {
+        method: 'POST',
+        body: JSON.stringify({ username, operation: 'SaveSchema' }),
+        headers: { 'Content-Type': 'application/json' },
+      });
+      const accountPlan = await response.json();
+      if (this.props.userData?.username === username) this.setState({ accountPlan });
+    } catch (e) {
+      console.error('Could not check the plan:', e);
+    }
+  };
+
+  newInAccount = async () => {
+    if (!this.props.isAuthenticated) { this.setState({ loginPromptOpen: true }); return; }
+    if (!this.state.accountPlan?.allowed || this.state.accountCreating) return;
+    this.setState({ accountCreating: true });
+    try {
+      await this.props.onNewAccountSchema();
+    } catch (e) {
+      showError(e.message);
+    }
+    this.setState({ accountCreating: false });
+  };
+
+  browseAccount = () => {
+    if (!this.props.isAuthenticated) this.setState({ loginPromptOpen: true });
+    else this.setState({ accountOpen: true });
+  };
+
+  openRecent = async (entry) => {
+    try {
+      await this.props.openRecentFile(entry);
+    } catch (e) {
+      showError(e.message);
+    }
+  };
+
   checkGeneratePermission = async () => {
     const { userData } = this.props;
     if (!userData || !userData.username){
       this.setState({
         canGenerate: false,
+        accountPlan: null,
         reason: "You must register to request intelligent operations.",
       });
       return;
     }
+    this.checkAccountPlan(userData.username);
 
     const response = await fetch(`${import.meta.env.VITE_CAN_PERFORM_OPERATION_ENDPOINT}`, {
       method: "POST",
@@ -380,6 +433,7 @@ class Header extends PureComponent {
 
   handleLogout = async () => {  
     try {
+      await this.props.onBeforeLogout();
       const response = await fetch(`${import.meta.env.VITE_LOGOUT_ENDPOINT}`, {
         method: "POST",
         credentials: "include",
@@ -864,6 +918,12 @@ class Header extends PureComponent {
       setDiagramName,
     } = this.props;
 
+    const { accountPlan } = this.state;
+    const accountAllowed = isAuthenticated && accountPlan?.allowed === true;
+    const accountTitle = !isAuthenticated ? 'Log in to save schemas in your account. Available from the Gold plan.'
+      : accountAllowed ? 'You find it on any computer where you log in'
+      : accountPlan?.reason || 'Available from the Gold plan.';
+
     const newDiagramOptions = ['LOCAL_STORAGE'].map((mode) => (
       <div
         key={mode}
@@ -889,7 +949,7 @@ class Header extends PureComponent {
           role="option"
           aria-selected
           className="item"
-          onClick={() => this.props.openRecentFile(entry)}
+          onClick={() => this.openRecent(entry)}
           style={{
             maxWidth: '20em',
             overflow: 'hidden',
@@ -938,6 +998,18 @@ class Header extends PureComponent {
               <div className="menu transition">
                 <div className="header">Store in</div>
                 {newDiagramOptions}
+                <div
+                  role="option"
+                  aria-selected={false}
+                  aria-disabled={!accountAllowed}
+                  className="item"
+                  title={accountTitle}
+                  style={{ opacity: accountAllowed ? 1 : 0.5 }}
+                  onClick={this.newInAccount}
+                >
+                  <i aria-hidden="true" className="icon cloud" />
+                  <span>Your account</span>
+                </div>
               </div>
             </div>
             <div role="option" aria-selected className="item">
@@ -949,6 +1021,10 @@ class Header extends PureComponent {
                 <div className="divider" />
                 <div className="header">Browse</div>
                 {browseDiagramOptions}
+                <div role="option" aria-selected={false} className="item" onClick={this.browseAccount}>
+                  <i aria-hidden="true" className="icon cloud" />
+                  <span>Your account</span>
+                </div>
               </div>
             </div>
             <div
@@ -1088,7 +1164,12 @@ class Header extends PureComponent {
             const isLocal = mode === 'LOCAL_STORAGE';
             const isFailed = status === 'FAILED';
             return (
-              <span style={{
+              <span
+                title={this.props.storage?.error}
+                role={this.props.storage?.signedOut ? 'button' : undefined}
+                onClick={this.props.storage?.signedOut ? this.props.onAuthClick : undefined}
+                style={{
+                cursor: this.props.storage?.signedOut ? 'pointer' : undefined,
                 display: 'inline-flex', alignItems: 'center', gap: '5px',
                 fontSize: '12px',
                 color: isFailed ? '#b45309' : isLocal ? '#92400e' : '#64748b',
@@ -1099,6 +1180,7 @@ class Header extends PureComponent {
               }}>
                 <Icon name={storageIcon(mode)} style={{ margin: 0 }} />
                 {storageStatusMessage(this.props)}
+                {this.props.storage?.signedOut && <strong>· Log in again</strong>}
               </span>
             );
           })()}
@@ -3445,6 +3527,14 @@ class Header extends PureComponent {
           </Menu.Item>
         </Menu.Menu>
       </Menu>
+
+      {this.state.accountOpen && (
+        <AccountSchemasModal
+          onOpen={this.props.onOpenAccountSchema}
+          onDelete={this.props.onDeleteAccountSchemas}
+          onClose={() => this.setState({ accountOpen: false })}
+        />
+      )}
 
       {/* Login-required prompt */}
       {this.state.loginPromptOpen && (

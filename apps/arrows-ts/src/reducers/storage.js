@@ -1,5 +1,6 @@
 import { generateLocalFileId } from '../storage/localFileId';
 import {
+  accountUrlRegex,
   importJsonRegex,
   localUrlNoIdRegex,
   localUrlRegex,
@@ -18,7 +19,22 @@ export default function storage(
   state = initialiseStorageFromWindowLocationHash(),
   action
 ) {
+  // A late save of the browser says nothing about the account
+  if (state.mode === 'ACCOUNT' && action.type.startsWith('PUTTING_GRAPH')) {
+    return state;
+  }
   switch (action.type) {
+    case 'GET_FILE_FROM_ACCOUNT':
+      return { mode: 'ACCOUNT', status: 'GETTING', fileId: action.fileId };
+    case 'SAVE_AS_ACCOUNT_DIAGRAM':
+      return { mode: 'ACCOUNT', status: 'READY', fileId: action.fileId };
+    case 'ACCOUNT_STATUS': {
+      const { fileId, status, error, signedOut } = action;
+      // The dialog of the browser storage uses the status too: it stays open
+      if (state.mode !== 'ACCOUNT' || state.fileId !== fileId || state.status.startsWith('PICKING')) return state;
+      if (status === 'READY') return { mode: 'ACCOUNT', status, fileId };
+      return { ...state, status, ...(error ? { error, signedOut } : {}) };
+    }
     case 'SAVE_AS_LOCAL_STORAGE_DIAGRAM':
     case 'NEW_LOCAL_STORAGE_DIAGRAM': {
       return {
@@ -105,6 +121,7 @@ const initialiseStorageFromWindowLocationHash = () => {
   const importJsonMatch = importJsonRegex.exec(hash);
   const localNoIdMatch = localUrlNoIdRegex.exec(hash);
   const localMatch = localUrlRegex.exec(hash);
+  const accountMatch = accountUrlRegex.exec(hash);
 
   if (importJsonMatch) {
     const b64Json = importJsonMatch[1];
@@ -128,6 +145,12 @@ const initialiseStorageFromWindowLocationHash = () => {
       mode: 'LOCAL_STORAGE',
       status: 'GET',
       fileId,
+    };
+  } else if (accountMatch) {
+    return {
+      mode: 'ACCOUNT',
+      status: 'GET',
+      fileId: accountMatch[1],
     };
   } else {
     const recentlyAccessed = loadRecentlyAccessedDiagrams() || [];
