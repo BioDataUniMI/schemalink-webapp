@@ -310,7 +310,7 @@ class Header extends PureComponent {
     reason: '',
     userPolicy: null,
     extractOpen: false,
-    extractModel: 'gpt-4o-mini',
+    extractModel: 'qwen3.5:35b',
     extractView: 'input',   // 'input' | 'streaming' | 'result'
     extractActiveTab: 'text',
     hoveredMention: null,   // { cls, label } — for cross-highlighting
@@ -1297,7 +1297,7 @@ class Header extends PureComponent {
             </div>
             <Modal
               open={this.state.extractOpen}
-                onClose={() => this.setState({ extractOpen: false, extractView: 'input', extractResult: null, extractError: null, ...emptyPubmedSearch(), extractModel: 'gpt-4o-mini', streamProgress: [], streamCurrentClass: null, streamLog: [], extractSelectedKG: null, extractMainTab: 'extract', historySelectedItem: null })}
+                onClose={() => this.setState({ extractOpen: false, extractView: 'input', extractResult: null, extractError: null, ...emptyPubmedSearch(), extractModel: 'qwen3.5:35b', streamProgress: [], streamCurrentClass: null, streamLog: [], extractSelectedKG: null, extractMainTab: 'extract', historySelectedItem: null })}
               closeOnDimmerClick={false}
               closeOnEscape={false}
               size="large"
@@ -3459,8 +3459,8 @@ class Header extends PureComponent {
                           gap: '2px',
                         }}>
                           {[
-                            { id: 'gpt-4o-mini', label: 'GPT-4o mini', tip: 'Faster and half the cost of GPT-4o — recommended for most extractions' },
-                            { id: 'gpt-4o',      label: 'GPT-4o',      tip: null },
+                            { id: 'qwen3.5:35b', label: 'Qwen 35B', tip: 'Recommended: finds more entities and relationships' },
+                            { id: 'qwen3.5:9b', label: 'Qwen 9B', tip: 'Smaller: it can miss entities and relationships' },
                           ].map(m => {
                             const active = sel === m.id;
                             return (
@@ -3512,7 +3512,7 @@ class Header extends PureComponent {
                       content="Run Extraction"
                     />
                   )}
-                    <Button onClick={() => this.setState({ extractOpen: false, extractView: 'input', extractResult: null, extractError: null, ...emptyPubmedSearch(), extractModel: 'gpt-4o-mini', streamProgress: [], streamCurrentClass: null, streamLog: [], extractSelectedKG: null, extractMainTab: 'extract', historySelectedItem: null })} basic>
+                    <Button onClick={() => this.setState({ extractOpen: false, extractView: 'input', extractResult: null, extractError: null, ...emptyPubmedSearch(), extractModel: 'qwen3.5:35b', streamProgress: [], streamCurrentClass: null, streamLog: [], extractSelectedKG: null, extractMainTab: 'extract', historySelectedItem: null })} basic>
                     Close
                   </Button>
                 </div>
