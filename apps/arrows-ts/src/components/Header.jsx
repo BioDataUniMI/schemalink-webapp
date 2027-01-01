@@ -14,6 +14,7 @@ import yaml from 'js-yaml';
 import { suggestPubmedKeywords } from '@neo4j-arrows/api';
 import { ARTICLE_SOURCES, searchArticles } from '../utils/articleSearch';
 import { summarizeSchema } from '../utils/pubmedKeywords';
+import { cachedKeywords, cacheKeywords } from '../utils/keywordCache';
 import { applyEvent, describeRunning, extractionSteps, statusIn, stepsOf } from '../utils/extractionProgress';
 
 
@@ -551,16 +552,25 @@ class Header extends PureComponent {
     if (summary.entities.length === 0) return;
     // Every edit or reset replaces the array: a late reply must not overwrite it.
     const before = this.state.pubmedKeywords;
+    const { articleSource } = this.state;
+    const exclude = before.map(k => k.trim().slice(0, 200)).filter(Boolean);
     const request = (this.keywordRequest = {});
+    // Ask the model only for a new schema or source, or when the user wants others
+    const cached = exclude.length === 0 && cachedKeywords(summary, articleSource);
+    if (cached) {
+      this.setState({ pubmedKeywords: cached, pubmedSuggesting: false, pubmedSuggestError: null });
+      return;
+    }
     this.setState({ pubmedSuggesting: true, pubmedSuggestError: null });
     let update;
     try {
       const pubmedKeywords = await suggestPubmedKeywords(
         summary,
-        before.map(k => k.trim().slice(0, 200)).filter(Boolean),
+        exclude,
         import.meta.env.VITE_OPENAI_PUBMED_KEYWORDS_ENDPOINT,
-        this.state.articleSource
+        articleSource
       );
+      cacheKeywords(summary, articleSource, pubmedKeywords);
       update = { pubmedKeywords };
     } catch (e) {
       console.error('Keyword suggestion failed:', e);
