@@ -14,6 +14,7 @@ import yaml from 'js-yaml';
 import { suggestPubmedKeywords } from '@neo4j-arrows/api';
 import { ARTICLE_SOURCES, searchArticles } from '../utils/articleSearch';
 import { summarizeSchema } from '../utils/pubmedKeywords';
+import { applyEvent, describeRunning, extractionSteps, statusIn, stepsOf } from '../utils/extractionProgress';
 
 
 const storageNames = {
@@ -325,8 +326,7 @@ class Header extends PureComponent {
     extractVisibleClasses: {},
     ...emptyPubmedSearch(),
     // streaming state
-    streamProgress: [],   // [{className, type, status, count, finalCount, removedByFilter, removedByGrounding, hasAnnotator}]
-    streamCurrentClass: null,
+    streamProgress: [],   // ExtractionStep[], see utils/extractionProgress
     streamLog: [],        // [{id, icon, text}]
     streamLogWidth: 210,  // activity panel width in px (resizable)
     exportDropdownOpen: false,
@@ -622,16 +622,7 @@ class Header extends PureComponent {
     }
 
     // Build initial progress list from graph nodes + relationships
-    const nodes = this.props.graph?.nodes || [];
-    const rels  = this.props.graph?.relationships || [];
-    const allClasses = [
-      ...nodes.filter(n => n.caption).map(n => ({ className: n.caption, type: 'entity' })),
-      ...rels.filter(r => r.type).map(r => ({ className: r.type, type: 'relation' })),
-    ];
-    const initialProgress = allClasses.map(c => ({
-      ...c, status: 'pending', count: null, finalCount: null,
-      removedByFilter: null, removedByGrounding: null,
-    }));
+    const initialProgress = extractionSteps(this.props.graph?.nodes || [], this.props.graph?.relationships || []);
 
     this.setState({
       extractError: null,
@@ -639,7 +630,6 @@ class Header extends PureComponent {
       extractView: 'streaming',
       extractLoading: true,
       streamProgress: initialProgress,
-      streamCurrentClass: null,
       streamLog: [],
     });
 
@@ -676,45 +666,8 @@ class Header extends PureComponent {
         this.setState(prev => ({ streamLog: [...prev.streamLog.slice(-49), entry] }));
       };
 
-      // Per-class dedup: track which state transitions have already fired
-      // so old-engine fallback events don't double-fire alongside new-engine events.
-      const _extractingLogged = new Set(); // className → extracting already logged
-      const _doneLogged       = new Set(); // className → done already logged
-
-      // Normalize helper (same as SVG section)
-      const _norm = s => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-      // Fuzzy-find a progress entry by class name, optionally restricted to a type
-      const _findProg = (className, type) => {
-        const n = _norm(className);
-        return this.state.streamProgress.find(p => {
-          if (type && p.type !== type) return false;
-          const c = _norm(p.className);
-          return c === n || c.includes(n) || n.includes(c);
-        });
-      };
-
-      const updateProgress = (className, patch, forType) => {
-        this.setState(prev => {
-          const n = _norm(className);
-          let found = false;
-          const progress = prev.streamProgress.map(p => {
-            // Only match entries of the correct type (entity vs relation)
-            if (forType && p.type !== forType) return p;
-            const c = _norm(p.className);
-            if (c === n || c.includes(n) || n.includes(c)) {
-              found = true;
-              return { ...p, ...patch };
-            }
-            return p;
-          });
-          // If not in canvas at all (e.g. injected dependency class) — ignore silently
-          if (!found) return prev;
-          const newCurrent = patch.status === 'extracting' ? className
-            : patch.status === 'done' ? (prev.streamCurrentClass && _norm(prev.streamCurrentClass) === n ? null : prev.streamCurrentClass)
-            : prev.streamCurrentClass;
-          return { streamProgress: progress, streamCurrentClass: newCurrent };
-        });
-      };
+      // Each class is announced once, even if the engine asks for it again
+      const _extractingLogged = new Set();
 
       while (true) {
         const { done, value } = await reader.read();
@@ -733,79 +686,40 @@ class Header extends PureComponent {
               const evt = payload.event;
               const data = payload.data;
               const cnt = Array.isArray(data) ? data.length : 0;
+              const info = data && typeof data === 'object' ? data : {};
+              const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
-              const isEntityCls   = !!_findProg(cls, 'entity');
-              const isRelationCls = !!_findProg(cls, 'relation');
+              this.setState(prev => ({ streamProgress: applyEvent(prev.streamProgress, evt, cls) }));
+              // Ignore the classes that are not on the canvas
+              const shown = stepsOf(initialProgress, cls, evt.startsWith('RE_') ? 'relation' : 'entity').length > 0;
 
-              // ── Entity events ──────────────────────────────────────────
-              if (evt === 'NE_START') {
-                updateProgress(cls, { status: 'extracting' }, 'entity');
-                if (!_extractingLogged.has(cls) && isEntityCls) {
-                  _extractingLogged.add(cls);
-                  addLog('🔵', `${cls} — calling the model…`);
-                }
+              if (!shown) {
+                // Nothing to write
+              } else if (evt === 'NE_START' || evt === 'RE_START') {
+                if (!_extractingLogged.has(cls)) addLog('🔵', `${cls} — calling the model…`);
+                _extractingLogged.add(cls);
               } else if (evt === 'NE_INIT') {
-                updateProgress(cls, { status: 'extracting', count: cnt }, 'entity');
-                if (!_extractingLogged.has(cls) && isEntityCls) {
-                  _extractingLogged.add(cls);
-                  addLog('🔵', `${cls} — calling the model…`);
-                }
-                if (isEntityCls) addLog('📋', `  ${cls}: the model returned ${cnt} mention${cnt !== 1 ? 's' : ''}`);
+                addLog('📋', `  ${cls}: the model returned ${plural(cnt, 'mention')}`);
               } else if (evt === 'NE_FILTER_REMOVED') {
-                if (isEntityCls && cnt > 0) addLog('✂️', `  ${cls}: ${cnt} removed by rules`);
+                if (cnt > 0) addLog('✂️', `  ${cls}: ${cnt} removed by rules`);
               } else if (evt === 'NE_FILTERED') {
-                if (isEntityCls) addLog('📌', `  ${cls}: ${cnt} kept after rules`);
+                addLog('📌', `  ${cls}: ${cnt} kept after rules`);
               } else if (evt === 'NE_GROUNDING_START') {
-                const info = data && typeof data === 'object' ? data : {};
-                if (isEntityCls) addLog('🔍', `  ${cls}: grounding ${info.count ?? cnt} via ${info.annotator || 'ontology'}…`);
+                addLog('🔍', `  ${cls}: grounding ${info.count ?? cnt} via ${info.annotator || 'ontology'}…`);
               } else if (evt === 'NE_GROUNDING_REMOVED') {
-                if (isEntityCls && cnt > 0) addLog('✂️', `  ${cls}: ${cnt} removed (no ontology match)`);
-              } else if (evt === 'NE_GROUNDED' || evt === 'NE_DONE') {
-                updateProgress(cls, { status: 'done', finalCount: cnt }, 'entity');
-                if (!_doneLogged.has(cls) && isEntityCls) {
-                  _doneLogged.add(cls);
-                  addLog('✅', `${cls}: done — ${cnt} grounded`);
-                }
-
-              // ── Relation events ────────────────────────────────────────
-              } else if (evt === 'RE_START') {
-                updateProgress(cls, { status: 'extracting' }, 'relation');
-                if (!_extractingLogged.has(cls) && isRelationCls) {
-                  _extractingLogged.add(cls);
-                  addLog('🔵', `${cls} — calling the model…`);
-                }
+                if (cnt > 0) addLog('✂️', `  ${cls}: ${cnt} removed (no ontology match)`);
+              } else if (evt === 'NE_DONE') {
+                addLog('✅', `${cls}: done — ${plural(info.items?.length ?? 0, 'entity', 'entities')}`);
               } else if (evt === 'RE_INIT') {
-                updateProgress(cls, { status: 'extracting', count: cnt }, 'relation');
-                if (!_extractingLogged.has(cls) && isRelationCls) {
-                  _extractingLogged.add(cls);
-                  addLog('🔵', `${cls} — calling the model…`);
-                }
-                if (isRelationCls) addLog('📋', `  ${cls}: the model returned ${cnt} relation${cnt !== 1 ? 's' : ''}`);
+                addLog('📋', `  ${cls}: the model returned ${plural(cnt, 'relation')}`);
               } else if (evt === 'RE_VALIDATING') {
-                const info = data && typeof data === 'object' ? data : {};
-                if (isRelationCls) addLog('🔄', `  ${cls}: validating ${info.raw ?? cnt} pairs (${info.subject} ↔ ${info.object})…`);
+                addLog('🔄', `  ${cls}: validating ${info.raw ?? cnt} pairs (${info.subject} ↔ ${info.object})…`);
               } else if (evt === 'RE_FILTERED_REMOVED') {
-                if (isRelationCls && cnt > 0) addLog('✂️', `  ${cls}: ${cnt} removed (unmatched entities)`);
+                if (cnt > 0) addLog('✂️', `  ${cls}: ${cnt} removed (unmatched entities)`);
               } else if (evt === 'RE_RESOLVING') {
-                const info = data && typeof data === 'object' ? data : {};
-                const n = info.count ?? cnt;
-                if (isRelationCls && n > 0) addLog('🔗', `  ${cls}: resolving IDs for ${n} relation${n !== 1 ? 's' : ''}…`);
+                if (info.count > 0) addLog('🔗', `  ${cls}: resolving IDs for ${plural(info.count, 'relation')}…`);
               } else if (evt === 'RE_DONE') {
-                if (!_doneLogged.has(cls)) {
-                  _doneLogged.add(cls);
-                  updateProgress(cls, { status: 'done', finalCount: cnt }, 'relation');
-                  if (isRelationCls) addLog('✅', `${cls}: done — ${cnt} relation${cnt !== 1 ? 's' : ''}`);
-                }
-              } else if (evt === 'RE_FINAL') {
-                // Old engine fallback only (RE_DONE not yet deployed)
-                if (!_doneLogged.has(cls)) {
-                  _doneLogged.add(cls);
-                  const _cls = cls, _cnt = cnt;
-                  setTimeout(() => {
-                    updateProgress(_cls, { status: 'done', finalCount: _cnt }, 'relation');
-                    if (_findProg(_cls, 'relation')) addLog('✅', `${_cls}: done — ${_cnt} relation${_cnt !== 1 ? 's' : ''}`);
-                  }, 600);
-                }
+                addLog('✅', `${cls}: done — ${plural(info.items?.length ?? 0, 'relation')}`);
               }
             } else if (payload.type === 'done') {
               const result = applyIdPrefixes(payload, this.state.extractSchema);
@@ -822,7 +736,6 @@ class Header extends PureComponent {
                 extractView: 'result',
                 extractActiveTab: 'text',
                 extractLoading: false,
-                streamCurrentClass: null,
                 streamProgress: prev.streamProgress.map(p => ({ ...p, status: p.status === 'pending' ? 'skipped' : p.status })),
               }));
             } else if (payload.type === 'error') {
@@ -1297,7 +1210,7 @@ class Header extends PureComponent {
             </div>
             <Modal
               open={this.state.extractOpen}
-                onClose={() => this.setState({ extractOpen: false, extractView: 'input', extractResult: null, extractError: null, ...emptyPubmedSearch(), extractModel: 'qwen3.5:35b', streamProgress: [], streamCurrentClass: null, streamLog: [], extractSelectedKG: null, extractMainTab: 'extract', historySelectedItem: null })}
+                onClose={() => this.setState({ extractOpen: false, extractView: 'input', extractResult: null, extractError: null, ...emptyPubmedSearch(), extractModel: 'qwen3.5:35b', streamProgress: [], streamLog: [], extractSelectedKG: null, extractMainTab: 'extract', historySelectedItem: null })}
               closeOnDimmerClick={false}
               closeOnEscape={false}
               size="large"
@@ -3044,24 +2957,12 @@ class Header extends PureComponent {
 
                 {/* ── Streaming progress view ── */}
                 {this.state.extractMainTab === 'extract' && this.state.extractView === 'streaming' && (() => {
-                  const { streamProgress, streamCurrentClass, streamLog } = this.state;
+                  const { streamProgress, streamLog } = this.state;
                   const graph = this.props.graph;
                   const nodes = graph?.nodes || [];
                   const rels  = graph?.relationships || [];
 
-                  // Normalize: lowercase alphanumeric only
-                  const norm = s => (s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-
-                  // Type-aware fuzzy match: nodes only match 'entity', edges only match 'relation'
-                  const findProgress = (name, type) => {
-                    const n = norm(name);
-                    return streamProgress.find(p => {
-                      if (p.type !== type) return false;
-                      const c = norm(p.className);
-                      return c === n || c.includes(n) || n.includes(c);
-                    });
-                  };
-                  const statusOf = (name, type) => findProgress(name, type)?.status || 'pending';
+                  const statusOf = (id, type) => statusIn(streamProgress, id, type);
 
                   // ── Layout ──────────────────────────────────────────────
                   const W = 520, H = 200, PAD = 44;
@@ -3093,17 +2994,8 @@ class Header extends PureComponent {
                   const pct       = total > 0 ? Math.round(doneCount / total * 100) : 0;
                   const isFinished = doneCount === total && total > 0;
 
-                  const curProgEntry = streamCurrentClass
-                    ? streamProgress.find(p => p.className === streamCurrentClass) : null;
-                  const curType = curProgEntry?.type || 'entity';
-                  const statusLabel = (() => {
-                    if (!streamCurrentClass) return isFinished ? 'All done ✓' : 'Waiting for engine…';
-                    const st = statusOf(streamCurrentClass, curType);
-                    if (st === 'extracting') return curType === 'relation'
-                      ? `Extracting relation ${streamCurrentClass}…`
-                      : `Extracting ${streamCurrentClass}…`;
-                    return `Processing ${streamCurrentClass}…`;
-                  })();
+                  const running = describeRunning(streamProgress);
+                  const statusLabel = running || (isFinished ? 'All done ✓' : 'Waiting for engine…');
 
                   return (
                     <div style={{ fontFamily: '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif' }}>
@@ -3191,7 +3083,7 @@ class Header extends PureComponent {
                                 </g>
                               );
                             }
-                            const st = statusOf(rel.type, 'relation');
+                            const st = statusOf(rel.id, 'relation');
                             const isDone       = st === 'done';
                             const isExtracting = st === 'extracting';
                             const edgeColor = isDone ? '#22c55e' : isExtracting ? '#3b82f6' : '#d1d5db';
@@ -3236,7 +3128,7 @@ class Header extends PureComponent {
 
                           {/* ── Nodes ── */}
                           {validNodes.map((node, i) => {
-                            const st         = statusOf(node.caption, 'entity');
+                            const st         = statusOf(node.id, 'entity');
                             const isDone       = st === 'done';
                             const isExtracting = st === 'extracting';
                             const isPending    = st === 'pending';
@@ -3303,7 +3195,7 @@ class Header extends PureComponent {
                       {/* ── Status bar ── */}
                       <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
                         <div style={{ flexShrink:0, width:16, height:16, display:'flex', alignItems:'center', justifyContent:'center' }}>
-                          {streamCurrentClass && statusOf(streamCurrentClass, curType) === 'extracting' ? (
+                          {running ? (
                                   <span style={{
                                     display: 'inline-block', width: 12, height: 12, borderRadius: '50%',
                               border:'2.5px solid #3b82f6', borderTopColor:'transparent',
@@ -3322,7 +3214,7 @@ class Header extends PureComponent {
                           <div style={{ display:'flex', justifyContent:'space-between', alignItems:'baseline', marginBottom:3 }}>
                                   <span style={{
                                     fontSize: 12, fontWeight: 600,
-                                    color: streamCurrentClass ? '#1d4ed8' : isFinished ? '#15803d' : '#6b7280'
+                                    color: running ? '#1d4ed8' : isFinished ? '#15803d' : '#6b7280'
                                   }}>
                               {statusLabel}
                             </span>
@@ -3452,7 +3344,7 @@ class Header extends PureComponent {
                     const sel = this.state.extractModel;
                     return (
                       <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 500 }}>Model:</span>
+                        <span style={{ fontSize: '12px', color: '#94a3b8', fontWeight: 500 }}>IE Model:</span>
                         <div style={{
                           display: 'inline-flex', alignItems: 'center',
                           background: '#f1f5f9', borderRadius: '8px', padding: '3px',
@@ -3512,7 +3404,7 @@ class Header extends PureComponent {
                       content="Run Extraction"
                     />
                   )}
-                    <Button onClick={() => this.setState({ extractOpen: false, extractView: 'input', extractResult: null, extractError: null, ...emptyPubmedSearch(), extractModel: 'qwen3.5:35b', streamProgress: [], streamCurrentClass: null, streamLog: [], extractSelectedKG: null, extractMainTab: 'extract', historySelectedItem: null })} basic>
+                    <Button onClick={() => this.setState({ extractOpen: false, extractView: 'input', extractResult: null, extractError: null, ...emptyPubmedSearch(), extractModel: 'qwen3.5:35b', streamProgress: [], streamLog: [], extractSelectedKG: null, extractMainTab: 'extract', historySelectedItem: null })} basic>
                     Close
                   </Button>
                 </div>
